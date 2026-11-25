@@ -1,6 +1,6 @@
+import AppKit
 import Charts
 import SwiftUI
-import UniformTypeIdentifiers
 
 private struct CategoryWeek: Codable, Identifiable {
     let week: String
@@ -153,11 +153,10 @@ struct CategoryWeeklyView: View {
     let accountID: String
     @Environment(BIDownloadStore.self) private var store
     @State private var rows: [CategoryWeek] = []
-    @State private var week = ""
     @State private var parent = ""
-    @State private var picking = false
     @State private var error: String?
     @State private var ads: [[String]: CategoryAdTotals] = [:]
+    @State private var hoveredTrendWeek: String?
     @State private var trendCategory = ["Total", "Total"]
 
     private var adRuns: [BIDownloadRun] {
@@ -169,41 +168,26 @@ struct CategoryWeeklyView: View {
     private var run: BIDownloadRun? {
         store.workspace(accountID).runs.filter { $0.reportKind == .channelAnalysis && $0.status == .completed && $0.filters.dimensions == Set(BIDimension.allCases) }.max { $0.submittedAt < $1.submittedAt }
     }
+    private var week: String { rows.map(\.week).max() ?? "" }
     private var current: [CategoryWeek] { rows.filter { $0.week == week } }
     private var parents: [CategoryWeek] { ordered(current.filter { $0.child == "Total" && $0.parent != "Total" }) }
     private func ordered(_ values: [CategoryWeek]) -> [CategoryWeek] {
         values.sorted { ($0.dailySpend ?? $0.spend ?? 0) > ($1.dailySpend ?? $1.spend ?? 0) }
     }
-    private var days: Double? {
-        guard let total = current.first(where: { $0.parent == "Total" && $0.child == "Total" }),
-              let cost = total.spend, let daily = total.dailySpend, daily > 0 else { return nil }
-        let result = (cost / daily).rounded()
-        return (1...7).contains(result) ? result : nil
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Picker("统计周", selection: $week) {
-                    ForEach(Set(rows.map(\.week)).sorted(by: >), id: \.self) { Text($0).tag($0) }
-                }.fixedSize()
-                if let days { Text("已统计 \(Int(days)) 天 · 美元").foregroundStyle(.secondary) }
-                Spacer()
-                Button("更新周报") {
-                    var filters = store.workspace(accountID).effectivePresets.first?.filters ?? BIFilters()
-                    filters.dimensions = Set(BIDimension.allCases)
-                    if !store.enqueue(filters, origin: .manual, accountID: accountID, includeProductDetail: true) {
-                        error = "请先在账户设置中配置 BI Data。"
-                    } else { error = nil }
-                }
-                Button("打开报表…") { picking = true }
-            }
             if let error { Text(error).foregroundStyle(.secondary) }
             if rows.isEmpty {
-                ContentUnavailableView("暂无类目周报", systemImage: "tablecells", description: Text("在「数据下载」导出渠道投放分析，或打开 BI类目数据.xlsx。"))
+                ContentUnavailableView("暂无类目周报", systemImage: "tablecells", description: Text("点击工具栏中的「更新周报」，从 BI Data 下载报表。"))
             } else {
                 trend
-                Text("二级类目当周数据").font(.headline)
+                HStack {
+                    Text("二级类目当周数据").font(.headline)
+                    Text(trendWeekLabel(week)).foregroundStyle(.secondary)
+                    if let days = dayCount(for: week), days < 7 {
+                        Text("已统计 \(Int(days))/7 天").foregroundStyle(.secondary)
+                    }
+                }
                 reportTable(parents, child: false)
                 HStack {
                     Text("三级类目当周数据").font(.headline)
@@ -214,8 +198,22 @@ struct CategoryWeeklyView: View {
                 }
                 reportTable(ordered(current.filter { $0.child != "Total" && (parent.isEmpty || $0.parent == parent) }), child: true)
             }
-        }.padding().navigationTitle("类目周报")
-         .onChange(of: week) { _, _ in parent = ""; trendCategory = ["Total", "Total"] }
+        }
+        .padding()
+        .navigationTitle("类目周报")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: refreshReport) {
+                    Label("更新周报", systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly)
+                }
+                .help("更新周报")
+            }
+        }
+        .onChange(of: week) {
+            parent = ""
+            trendCategory = ["Total", "Total"]
+        }
         .onChange(of: parent) { _, selection in
             if selection != trendCategory[0] {
                 trendCategory = [selection.isEmpty ? "Total" : selection, "Total"]
@@ -227,16 +225,13 @@ struct CategoryWeeklyView: View {
                     ? adRuns.compactMap { store.downloadURL(for: $0, accountID: accountID) } : [])
             }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.commaSeparatedText, UTType(filenameExtension: "xlsx")!]) { result in
-            do {
-                let url = try result.get()
-                Task {
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    await load(url)
-                }
-            } catch { self.error = error.localizedDescription }
-        }
+    }
+
+    private func refreshReport() {
+        var filters = store.workspace(accountID).effectivePresets.first?.filters ?? BIFilters()
+        filters.dimensions = Set(BIDimension.allCases)
+        let queued = store.enqueue(filters, origin: .manual, accountID: accountID, includeProductDetail: true)
+        error = queued ? nil : "请先在账户设置中配置 BI Data。"
     }
 
     private func load(_ url: URL, details: [URL] = []) async {
@@ -257,7 +252,6 @@ struct CategoryWeeklyView: View {
                 } catch {
                     try Task.checkCancellation()
                     rows = data
-                    week = data.map(\.week).max() ?? ""
                     parent = ""
                     ads = [:]
                     self.error = "广告指标读取失败。\(error.localizedDescription)"
@@ -267,7 +261,6 @@ struct CategoryWeeklyView: View {
             try Task.checkCancellation()
             ads = adData
             rows = data
-            week = data.map(\.week).max() ?? ""
             parent = ""
             error = nil
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
@@ -308,25 +301,39 @@ struct CategoryWeeklyView: View {
         let roiStep = axisStep(max((roiValues.max() ?? 0) - roiBottom, 1))
         let roiMin = floor(roiBottom / roiStep) * roiStep
         let roiMax = max(ceil((roiValues.max() ?? 0) / roiStep), 1) * roiStep
-        let roiTicks = Array(stride(from: roiMin, through: roiMax + roiStep / 10, by: roiStep))
+        let ticks = (0...4).map { bottom + (top - bottom) * Double($0) / 4 }
+        let names = amountNames + roiMetrics.map(\.rawValue)
+        let colors: [Color] = [.accentColor, .orange, .yellow, .green, .purple]
         let roiScale = (top - bottom) / (roiMax - roiMin)
-        let roiPositions = roiTicks.map { bottom + ($0 - roiMin) * roiScale }
+
 
         return VStack(spacing: 4) {
             HStack {
                 Text("日均金额（美元）")
                 Spacer()
+                ForEach(names.indices, id: \.self) { index in
+                    Label(names[index], systemImage: index < amountNames.count ? "square.fill" : "line.diagonal")
+                        .foregroundStyle(colors[index])
+                }
                 Text("ROI（倍）")
             }.font(.caption).foregroundStyle(.secondary)
 
             Chart {
+                if let index = series.firstIndex(where: { $0.week == hoveredTrendWeek }) {
+                    RuleMark(x: .value("统计周", Double(index)))
+                        .foregroundStyle(Color.secondary.opacity(0.5))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .accessibilityHidden(true)
+                }
                 ForEach(series.indices, id: \.self) { index in
                     let week = series[index].week
                     ForEach(amountNames.indices, id: \.self) { column in
                         if let value = amounts[index][column] {
                             let name = amountNames[column]
-                            BarMark(x: .value("统计周", week), y: .value(name, value))
-                                .position(by: .value("金额指标", name))
+                            let start = Double(index) + Double(column - 1) * 0.2 - 0.1
+                            let end = Double(index) + Double(column - 1) * 0.2 + 0.1
+                            RectangleMark(xStart: .value("起点", start), xEnd: .value("终点", end),
+                                          yStart: .value(name, 0.0), yEnd: .value(name, value))
                                 .foregroundStyle(by: .value("指标", name))
                                 .accessibilityLabel("\(week) 日均\(name)")
                         }
@@ -336,11 +343,13 @@ struct CategoryWeeklyView: View {
                             let metric = roiMetrics[column]
                             let y = bottom + (value - roiMin) * roiScale
                             let segment = ratios[..<index].filter { $0[column] == nil }.count
-                            LineMark(x: .value("统计周", week), y: .value("绘图高度", y),
+                            LineMark(x: .value("统计周", Double(index)), y: .value("绘图高度", y),
                                      series: .value("连续数据", "\(column)-\(segment)"))
                                 .foregroundStyle(by: .value("指标", metric.rawValue))
+                                .interpolationMethod(.monotone)
+                                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
                                 .accessibilityHidden(true)
-                            PointMark(x: .value("统计周", week), y: .value("绘图高度", y))
+                            PointMark(x: .value("统计周", Double(index)), y: .value("绘图高度", y))
                                 .foregroundStyle(by: .value("指标", metric.rawValue))
                                 .accessibilityLabel("\(week) \(metric.rawValue)")
                                 .accessibilityValue(formatted(value, for: metric))
@@ -348,23 +357,122 @@ struct CategoryWeeklyView: View {
                     }
                 }
             }
-            .chartXScale(domain: series.map(\.week))
+            .chartXScale(domain: -0.5...(Double(series.count) - 0.5))
             .chartYScale(domain: bottom...top)
-            .chartForegroundStyleScale(domain: amountNames + roiMetrics.map(\.rawValue),
-                                       range: [Color.blue, .orange, .yellow, .green, .purple])
-            .chartYAxis {
-                AxisMarks(position: .leading, values: Array(stride(from: bottom, through: top, by: amountStep))) {
-                    AxisGridLine()
-                    AxisValueLabel()
+            .chartForegroundStyleScale(domain: names, range: colors)
+            .chartLegend(.hidden)
+            .chartXAxis {
+                AxisMarks(values: series.indices.map(Double.init)) { tick in
+                    AxisValueLabel { Text(trendWeekLabel(series[tick.index].week)) }
                 }
-                AxisMarks(position: .trailing, values: roiPositions) { tick in
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: ticks) { tick in
+                    AxisGridLine()
                     AxisValueLabel {
-                        Text(roiTicks[tick.index].formatted(.number.precision(.fractionLength(2))))
+                        if let value = tick.as(Double.self) { Text(trendCurrency(value, digits: 0)) }
+                    }
+                }
+                AxisMarks(position: .trailing, values: ticks) { tick in
+                    AxisValueLabel {
+                        if let value = tick.as(Double.self) {
+                            Text(amount(roiMin + (value - bottom) / roiScale))
+                        }
                     }
                 }
             }
-            .frame(height: 190)
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Color.clear.contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case let .active(location):
+                                guard let plotFrame = proxy.plotFrame,
+                                      geometry[plotFrame].contains(location),
+                                      let slot = proxy.value(atX: location.x - geometry[plotFrame].minX, as: Double.self) else {
+                                    clearTrendHover()
+                                    return
+                                }
+                                let index = min(max(Int(slot.rounded()), 0), series.count - 1)
+                                let week = series[index].week
+                                hoveredTrendWeek = week
+                                let current = amounts[index] + ratios[index]
+                                let previous = index > 0 ? amounts[index - 1] + ratios[index - 1] : []
+                                TrendHoverPanelController.shared.show(
+                                    id: "category-\(accountID)-\(trendCategory.joined(separator: "/"))-\(week)",
+                                    at: NSEvent.mouseLocation,
+                                    content: AnyView(trendDetails(week: week, names: names, colors: colors,
+                                                                  values: current, previous: previous))
+                                )
+                            case .ended:
+                                clearTrendHover()
+                            }
+                        }
+                }
+            }
+            .frame(height: 280)
+            .onChange(of: trendCategory) { clearTrendHover() }
+            .onDisappear { clearTrendHover() }
         }
+    }
+
+    private func clearTrendHover() {
+        guard hoveredTrendWeek != nil else { return }
+        hoveredTrendWeek = nil
+        TrendHoverPanelController.shared.hide()
+    }
+
+    private func trendWeekLabel(_ week: String) -> String {
+        "\(week.prefix(4))-W\(week.suffix(2))"
+    }
+
+    private func trendCurrency(_ value: Double, digits: Int) -> String {
+        value.formatted(.currency(code: "USD").precision(.fractionLength(digits)))
+    }
+
+    private func trendDetails(week: String, names: [String], colors: [Color],
+                              values: [Double?], previous: [Double?]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(trendWeekLabel(week)).font(.headline)
+                Spacer()
+                if let days = dayCount(for: week), days < 7 {
+                    Text("已统计 \(Int(days))/7 天").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("指标").gridColumnAlignment(.leading)
+                    Text("数值")
+                    Text("变化")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                ForEach(names.indices, id: \.self) { index in
+                    GridRow {
+                        Label {
+                            Text(names[index])
+                        } icon: {
+                            Image(systemName: "circle.fill")
+                                .font(.system(size: 6))
+                                .foregroundStyle(colors[index])
+                        }
+                        Text(values[index].map { index < 3 ? trendCurrency($0, digits: 2) : amount($0, digits: 4) } ?? "—")
+                        Text(change(values[index], previous.indices.contains(index) ? previous[index] : nil))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .font(.subheadline)
+        }
+        .monospacedDigit()
+        .padding(12)
+        .frame(minWidth: 250)
+        .fixedSize()
+        .background(Color(nsColor: .windowBackgroundColor), in: shape)
+        .overlay { shape.strokeBorder(.quaternary, lineWidth: 1) }
     }
 
     private func axisStep(_ span: Double) -> Double {
