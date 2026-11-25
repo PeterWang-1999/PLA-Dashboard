@@ -3,6 +3,7 @@ import Foundation
 enum AppNavigationItem: String, CaseIterable, Identifiable {
     case dashboard = "产品数据"
     case dataDashboard = "数据看板"
+    case categoryWeekly = "类目周报"
     case imports = "数据导入"
     case downloads = "数据下载"
 
@@ -23,6 +24,7 @@ enum AppNavigationItem: String, CaseIterable, Identifiable {
         switch self {
         case .dashboard: "chart.bar.doc.horizontal"
         case .dataDashboard: "chart.xyaxis.line"
+        case .categoryWeekly: "tablecells"
         case .imports: "square.and.arrow.down"
         case .downloads: "arrow.down.to.line"
         }

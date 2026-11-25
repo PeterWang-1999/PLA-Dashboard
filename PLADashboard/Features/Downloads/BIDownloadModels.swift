@@ -210,9 +210,9 @@ struct BIDownloadRun: Codable, Identifiable {
         origin == .scheduled ? filters.scheduledProductDetailFilters : filters
     }
 
-    static func batch(origin: Origin, filters: BIFilters, createdAt: Date) -> [Self] {
+    static func batch(origin: Origin, filters: BIFilters, createdAt: Date, includeProductDetail: Bool = false) -> [Self] {
         let channel = BIDownloadRun(origin: origin, filters: filters, submittedAt: createdAt, report: .channelAnalysis)
-        if origin == .manual { return [channel] }
+        if origin == .manual && !includeProductDetail { return [channel] }
 
         var productFilters = origin == .sync ? filters : filters.scheduledProductDetailFilters
         if origin == .sync {

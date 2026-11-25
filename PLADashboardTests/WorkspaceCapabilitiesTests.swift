@@ -20,7 +20,7 @@ final class WorkspaceCapabilitiesTests: XCTestCase {
     func testDownloadsAreAvailableOnlyForSelfBuiltAccounts() {
         let thirdParty = WorkspaceCapabilities.forKind(.thirdParty)
         let selfBuilt = WorkspaceCapabilities.forKind(.selfBuilt)
-        XCTAssertEqual(selfBuilt.sidebarNavigationItems, AppNavigationItem.defaultSidebarCases + [.downloads])
+        XCTAssertEqual(selfBuilt.sidebarNavigationItems, AppNavigationItem.defaultSidebarCases + [.categoryWeekly, .downloads])
         XCTAssertEqual(thirdParty.sidebarNavigationItems, AppNavigationItem.defaultSidebarCases)
         XCTAssertEqual(
             AppNavigationItem.defaultSidebarCases,

@@ -27,10 +27,11 @@ struct StreamingXLSXRowParser: Sendable {
     }
 
     let fileURL: URL
-    private let worksheetEntryPath = "xl/worksheets/sheet1.xml"
+    private let worksheetEntryPath: String
     private let sharedStringsEntryPath = "xl/sharedStrings.xml"
 
-    init(fileURL: URL) {
+    init(fileURL: URL, sheetNumber: Int = 1) {
+        worksheetEntryPath = "xl/worksheets/sheet\(sheetNumber).xml"
         self.fileURL = fileURL
     }
 

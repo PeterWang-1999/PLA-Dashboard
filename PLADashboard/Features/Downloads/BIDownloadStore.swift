@@ -327,10 +327,10 @@ final class BIDownloadStore {
     }
 
     @discardableResult
-    func enqueue(_ filters: BIFilters, origin: BIDownloadRun.Origin, accountID: String) -> Bool {
+    func enqueue(_ filters: BIFilters, origin: BIDownloadRun.Origin, accountID: String, includeProductDetail: Bool = false) -> Bool {
         guard workspaces[accountID]?.portal != nil else { return false }
         let now = Date()
-        let runs = BIDownloadRun.batch(origin: origin, filters: filters.resolved(through: now), createdAt: now)
+        let runs = BIDownloadRun.batch(origin: origin, filters: filters.resolved(through: now), createdAt: now, includeProductDetail: includeProductDetail)
         guard change(accountID, { $0.runs.insert(contentsOf: runs, at: 0) }) else { return false }
         dispatchNext()
         return true

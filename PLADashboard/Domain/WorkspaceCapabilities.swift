@@ -14,7 +14,7 @@ struct WorkspaceCapabilities: Equatable, Sendable {
         case .selfBuilt:
             WorkspaceCapabilities(
                 importSourceKinds: [.merchantCenter],
-                sidebarNavigationItems: AppNavigationItem.defaultSidebarCases + [.downloads]
+                sidebarNavigationItems: AppNavigationItem.defaultSidebarCases + [.categoryWeekly, .downloads]
             )
         }
     }

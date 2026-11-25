@@ -171,6 +171,10 @@ struct RootView: View {
                     }
                 )
             }
+        case .categoryWeekly:
+            if let account = accountStore.activeAccount, account.kind == .selfBuilt {
+                CategoryWeeklyView(accountID: account.id).id(account.id)
+            }
         case .downloads:
             if let account = accountStore.activeAccount, account.kind == .selfBuilt {
                 NavigationStack {
