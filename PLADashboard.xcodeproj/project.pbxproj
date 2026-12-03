@@ -7,11 +7,19 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		GMC000000000000000000001 /* GMCSafariExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = GMC000000000000000000002 /* GMCSafariExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		PLA00012F5000001000DE303 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = PLA00022F5000001000DE303 /* GRDB */; };
 		PLA001E2F5000001000DE303 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = PLA00022F5000001000DE303 /* GRDB */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		GMC000000000000000000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = PLA000C2F4056970012CB78 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = GMC000000000000000000004;
+			remoteInfo = GMCSafariExtension;
+		};
 		PLA001F2F4056970012CB78 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = PLA000C2F4056970012CB78 /* Project object */;
@@ -21,12 +29,34 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		GMC000000000000000000005 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				GMC000000000000000000001 /* GMCSafariExtension.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		GMC000000000000000000002 /* GMCSafariExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = GMCSafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		PLA00032F4056970012CB78 /* PLADashboard.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PLADashboard.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		PLA00202F4056970012CB78 /* PLADashboardTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PLADashboardTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		GMC000000000000000000006 /* Exceptions for "GMCSafariExtension" folder in "GMCSafariExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = GMC000000000000000000004 /* GMCSafariExtension */;
+		};
 		PLA00302FB48CF1000DE303 /* Exceptions for "PLADashboard" folder in "PLADashboard" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -37,6 +67,14 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		GMC000000000000000000007 /* GMCSafariExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				GMC000000000000000000006 /* Exceptions for "GMCSafariExtension" folder in "GMCSafariExtension" target */,
+			);
+			path = GMCSafariExtension;
+			sourceTree = "<group>";
+		};
 		PLA00042FB48CF1000DE303 /* PLADashboard */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -77,6 +115,7 @@
 			children = (
 				PLA00042FB48CF1000DE303 /* PLADashboard */,
 				PLA00212FB48CF1000DE303 /* PLADashboardTests */,
+				GMC000000000000000000007 /* GMCSafariExtension */,
 				PLA00072F4056970012CB78 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -86,6 +125,7 @@
 			children = (
 				PLA00032F4056970012CB78 /* PLADashboard.app */,
 				PLA00202F4056970012CB78 /* PLADashboardTests.xctest */,
+				GMC000000000000000000002 /* GMCSafariExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -93,6 +133,25 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		GMC000000000000000000004 /* GMCSafariExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = GMC000000000000000000009 /* Build configuration list for PBXNativeTarget "GMCSafariExtension" */;
+			buildPhases = (
+				GMC00000000000000000000A /* Sources */,
+				GMC00000000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				GMC000000000000000000007 /* GMCSafariExtension */,
+			);
+			name = GMCSafariExtension;
+			productName = GMCSafariExtension;
+			productReference = GMC000000000000000000002 /* GMCSafariExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		PLA00082F4056970012CB78 /* PLADashboard */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = PLA00092F40569A0012CB78 /* Build configuration list for PBXNativeTarget "PLADashboard" */;
@@ -100,10 +159,12 @@
 				PLA000A2F4056970012CB78 /* Sources */,
 				PLA00052F4056970012CB78 /* Frameworks */,
 				PLA000B2F4056970012CB78 /* Resources */,
+				GMC000000000000000000005 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				GMC000000000000000000008 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				PLA00042FB48CF1000DE303 /* PLADashboard */,
@@ -177,6 +238,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				GMC000000000000000000004 /* GMCSafariExtension */,
 				PLA00082F4056970012CB78 /* PLADashboard */,
 				PLA00222F4056970012CB78 /* PLADashboardTests */,
 			);
@@ -184,6 +246,13 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		GMC00000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		PLA000B2F4056970012CB78 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -201,6 +270,13 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		GMC00000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		PLA000A2F4056970012CB78 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -218,6 +294,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		GMC000000000000000000008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = GMC000000000000000000004 /* GMCSafariExtension */;
+			targetProxy = GMC000000000000000000003 /* PBXContainerItemProxy */;
+		};
 		PLA00262F4056970012CB78 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = PLA00082F4056970012CB78 /* PLADashboard */;
@@ -226,6 +307,46 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		GMC00000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = GMCSafariExtension/GMCSafariExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 4;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = GMCSafariExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "PLA Dashboard Merchant Center";
+				MARKETING_VERSION = 1.2;
+				PRODUCT_BUNDLE_IDENTIFIER = "Peter-Wang.PLADashboard.GMCSafariExtension";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		GMC00000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = GMCSafariExtension/GMCSafariExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 4;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = GMCSafariExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "PLA Dashboard Merchant Center";
+				MARKETING_VERSION = 1.2;
+				PRODUCT_BUNDLE_IDENTIFIER = "Peter-Wang.PLADashboard.GMCSafariExtension";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 		PLA000F2F40569A0012CB78 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -380,8 +501,8 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 			};
@@ -415,8 +536,8 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 			};
@@ -435,8 +556,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "Peter-Wang.PLADashboardTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PLADashboard.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/PLADashboard";
@@ -456,8 +577,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "Peter-Wang.PLADashboardTests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PLADashboard.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/PLADashboard";
@@ -467,6 +588,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		GMC000000000000000000009 /* Build configuration list for PBXNativeTarget "GMCSafariExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				GMC00000000000000000000C /* Debug */,
+				GMC00000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		PLA00092F40569A0012CB78 /* Build configuration list for PBXNativeTarget "PLADashboard" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

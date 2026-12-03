@@ -436,3 +436,49 @@ extension DatabaseClient {
         return Double(cleaned) ?? 0
     }
 }
+
+extension DatabaseClient {
+    func gmcAPISpendByProduct() throws -> [String: Int64] {
+        guard let weeks = try loadDashboardMetricsContext()?.weekStarts, !weeks.isEmpty else { return [:] }
+        let placeholders = Array(repeating: "?", count: weeks.count).joined(separator: ",")
+        return try dbQueue.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT product_id, SUM(cost_cents) AS spend
+                FROM product_weekly_metrics WHERE week_start IN (\(placeholders))
+                GROUP BY product_id
+                """, arguments: StatementArguments(weeks))
+            return Dictionary(uniqueKeysWithValues: rows.map { ($0["product_id"], $0["spend"]) })
+        }
+    }
+
+    func gmcProductsBySpend(categoryPaths: [String]) throws -> [GMCProduct] {
+        guard !categoryPaths.isEmpty, let context = try loadDashboardMetricsContext() else { return [] }
+        let weeks = context.weekStarts
+        let placeholders = Array(repeating: "?", count: weeks.count).joined(separator: ", ")
+        let categoryClause = Array(repeating: "(p.pla_category_path = ? COLLATE NOCASE OR substr(p.pla_category_path, 1, length(?)) = ? COLLATE NOCASE)", count: categoryPaths.count)
+            .joined(separator: " OR ")
+        var arguments = StatementArguments(weeks)
+        for path in categoryPaths {
+            let prefix = path + ProductCategoryPath.storageSeparator
+            arguments += [path, prefix, prefix]
+        }
+        return try dbQueue.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT p.product_id, p.lsin, p.pla_category_path
+                FROM products p
+                JOIN product_weekly_metrics m ON m.product_id = p.product_id
+                WHERE m.week_start IN (\(placeholders)) AND (\(categoryClause))
+                GROUP BY p.product_id
+                HAVING SUM(m.cost_cents) > 0 OR SUM(m.conversion_value_cents) > 0
+                ORDER BY SUM(m.cost_cents) DESC, p.product_id ASC
+                """, arguments: arguments).compactMap { row in
+                    let id: String = row["product_id"]
+                    let lsin: String? = row["lsin"]
+                    let mpn = lsin?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? "S" + id
+                    guard mpn.range(of: #"^S?[0-9]+$"#, options: .regularExpression) != nil,
+                          ProductIDNormalizer.normalizeLSIN(mpn).productID == id else { return nil }
+                    return GMCProduct(productID: id, mpn: mpn, categoryPath: row["pla_category_path"])
+                }
+        }
+    }
+}

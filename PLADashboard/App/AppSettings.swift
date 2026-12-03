@@ -19,6 +19,14 @@ enum AppSettings {
         "accounts.\(accountID).\(suffix)"
     }
 
+    static func gmcMerchantID(accountID: String, userDefaults: UserDefaults = .standard) -> String {
+        userDefaults.string(forKey: scopedKey(accountID: accountID, suffix: "gmc.merchantID")) ?? ""
+    }
+
+    static func setGMCMerchantID(_ value: String, accountID: String, userDefaults: UserDefaults = .standard) {
+        userDefaults.set(value, forKey: scopedKey(accountID: accountID, suffix: "gmc.merchantID"))
+    }
+
     static func dataRetentionDays(accountID: String, userDefaults: UserDefaults = .standard) -> Int {
         let key = scopedKey(accountID: accountID, suffix: scopedDataRetentionDaysSuffix)
         if userDefaults.object(forKey: key) != nil {

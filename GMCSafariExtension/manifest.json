@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "PLA Dashboard · Merchant Center",
+  "description": "在 Safari 中使用已登录的 Merchant Center 工作区，为 PLA Dashboard 按商品类型同步商品数据。",
+  "version": "1.0.44",
+  "permissions": ["nativeMessaging", "scripting", "storage", "alarms", "tabs", "activeTab"],
+  "host_permissions": ["https://merchants.google.com/*", "https://developers.google.com/oauthplayground/*"],
+  "background": { "scripts": ["playground-bridge.js", "background.js"] },
+  "content_scripts": [{
+    "matches": ["https://merchants.google.com/*"],
+    "js": ["product-export.js"]
+  }, {
+    "matches": ["https://developers.google.com/oauthplayground/*"],
+    "js": ["playground-bridge.js", "playground-page.js"]
+  }],
+  "action": { "default_popup": "setup.html" }
+}

@@ -255,7 +255,10 @@ struct DashboardView: View {
             .controlSize(.large)
             .help("导出当前筛选结果或刷新聚合")
 
-            DashboardMaintenanceMenu()
+            DashboardMaintenanceMenu { [viewModel] in
+                await viewModel.reloadFilterCatalogsFromDatabase()
+                await viewModel.handleImportCompleted()
+            }
 
             if !viewModel.showsEmptyState {
                 paginationControls

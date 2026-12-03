@@ -536,8 +536,9 @@ struct BIConnectionSheet: View {
 
     let accountID: String
 
-    init(accountID: String, portal: URL?) {
+    init(accountID: String, portal: URL?, editsAddress: Bool = false) {
         self.accountID = accountID
+        _openedInitialAddress = State(initialValue: editsAddress)
         _address = State(initialValue: portal?.absoluteString ?? "http://data.litb.cn:8081/#")
     }
 
@@ -547,7 +548,7 @@ struct BIConnectionSheet: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("连接 BI Data").font(.headline)
-                        Text("使用公司账号登录，成功后将自动返回「数据下载」。")
+                        Text("使用公司账号登录，成功后将自动返回「账户管理」。")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()

@@ -8,7 +8,7 @@ struct BISyncProgressBanner: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("同步 BI 数据")
+                    Text(title)
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                     Text(status)
@@ -46,6 +46,14 @@ struct BISyncProgressBanner: View {
         }
     }
 
+    private var title: String {
+        switch phase {
+        case .preparingMerchantCenter, .merchantCenter, .merchantAPI: "同步 Merchant Center"
+        case .cancelling: "同步数据"
+        default: "同步 BI 数据"
+        }
+    }
+
     private var status: String {
         switch phase {
         case .connecting:
@@ -56,12 +64,21 @@ struct BISyncProgressBanner: View {
             return "\(report.rawValue) · \(progress.message ?? "正在导入，已处理 \(progress.processedRows) 行…")"
         case let .finishing(message):
             return message
+        case .preparingMerchantCenter:
+            return "正在整理待同步商品…"
+        case let .merchantCenter(completed, total, message):
+            return "\(message) · 已处理 \(completed) / \(total) 批"
+        case let .merchantAPI(progress, importedSKUs):
+            return "\(progress.category) · \(progress.language) · \(progress.message) · 已导入 \(importedSKUs) 条 SKU"
         case .cancelling:
             return "正在取消同步…"
         }
     }
 
     private var importFraction: Double? {
+        if case let .merchantAPI(progress, _) = phase, progress.total > 0 {
+            return (Double(progress.completed) + progress.fractionWithinStep) / Double(progress.total)
+        }
         guard case let .importing(_, progress) = phase else { return nil }
         return progress.fractionCompleted
     }

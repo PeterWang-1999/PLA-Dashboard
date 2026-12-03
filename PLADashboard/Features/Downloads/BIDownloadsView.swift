@@ -3,14 +3,12 @@ import SwiftUI
 
 struct BIDownloadsView: View {
     private enum Sheet: Identifiable {
-        case connection
         case export
         case schedule(BISchedule?)
         case detail(UUID)
 
         var id: String {
             switch self {
-            case .connection: "connection"
             case .export: "export"
             case .schedule(let task): task?.id.uuidString ?? "new-schedule"
             case .detail(let id): id.uuidString
@@ -25,16 +23,14 @@ struct BIDownloadsView: View {
 
     private var workspace: BIWorkspace { store.workspace(accountID) }
     private var connected: Bool { store.connectedAccounts.contains(accountID) }
-    private var isConnecting: Bool { store.busyAccount == accountID && !connected }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                connectionHeader
                 if !connected {
                     BIStatusNotice(
                         title: "登录后开始下载",
-                        detail: "在应用中连接 BI Data，登录成功后会保留会话。",
+                        detail: "请在「设置 → 账户管理」登录 BI Data。",
                         symbol: "person.crop.circle.badge.exclamationmark",
                         tint: .orange
                     )
@@ -68,8 +64,6 @@ struct BIDownloadsView: View {
         .task(id: accountID) { store.checkConnection(accountID) }
         .sheet(item: $sheet) { item in
             switch item {
-            case .connection:
-                BIConnectionSheet(accountID: accountID, portal: workspace.portal)
             case .export:
                 BIExportSheet(accountID: accountID, presets: workspace.effectivePresets)
             case .schedule(let task):
@@ -90,33 +84,13 @@ struct BIDownloadsView: View {
         }
     }
 
-    private var connectionHeader: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("BI Data").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                Text("渠道投放分析 · 投放产品明细").foregroundStyle(.secondary)
-            }
-            Spacer()
-            if connected {
-                BIStatusLabel(title: "已登录", symbol: "checkmark.circle.fill", tint: .green)
-            } else if isConnecting {
-                ProgressView().controlSize(.small)
-                Text("正在连接").foregroundStyle(.secondary)
-            } else {
-                BIStatusLabel(title: "需要登录", symbol: "exclamationmark.circle", tint: .orange)
-                Button("登录 BI Data…") { sheet = .connection }
-                    .disabled(store.busyAccount != nil)
-            }
-        }
-    }
-
     private var schedules: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("定时下载").font(.headline).accessibilityAddTraits(.isHeader)
             if workspace.schedules.isEmpty {
                 BIStatusNotice(
                     title: "暂无定时任务",
-                    detail: connected ? "在「编辑任务」菜单中创建定时下载。" : "登录 BI Data 后，即可选择预设并创建定时下载。",
+                    detail: "在「编辑任务」菜单中创建定时下载。",
                     symbol: "clock"
                 )
             } else {

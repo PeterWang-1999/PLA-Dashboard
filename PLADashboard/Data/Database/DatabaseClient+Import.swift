@@ -878,3 +878,96 @@ extension DatabaseClient {
         }
     }
 }
+
+extension DatabaseClient {
+    func gmcAPICategories() throws -> [String] {
+        try dbQueue.read { db in
+            let paths = try String.fetchAll(db, sql: """
+                SELECT DISTINCT pla_category_path FROM products
+                WHERE lsin IS NOT NULL AND pla_category_path IS NOT NULL
+                """)
+            return Set(paths.compactMap(gmcSecondLevelPath)).sorted()
+        }
+    }
+
+    func gmcAPITargets(categories: Set<String>) throws -> [String: [String: String]] {
+        guard !categories.isEmpty else { return [:] }
+        return try dbQueue.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT product_id, lsin, pla_category_path FROM products
+                WHERE lsin IS NOT NULL AND pla_category_path IS NOT NULL
+                """)
+            var result: [String: [String: String]] = [:]
+            for row in rows {
+                let id: String = row["product_id"]
+                let lsin: String = row["lsin"]
+                let path: String = row["pla_category_path"]
+                let mpn = lsin.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                guard let category = gmcSecondLevelPath(path), categories.contains(category),
+                      mpn.range(of: #"\AS?[0-9]+\z"#, options: .regularExpression) != nil,
+                      ProductIDNormalizer.normalizeLSIN(mpn).productID == id else { continue }
+                result[category, default: [:]][mpn] = id
+            }
+            return result
+        }
+    }
+
+    private func gmcSecondLevelPath(_ path: String) -> String? {
+        let levels = ProductCategoryPath.parseSelfBuiltDisplayLevels(path)
+        guard levels.count >= 2 else { return nil }
+        return levels.prefix(2).joined(separator: ProductCategoryPath.storageSeparator)
+    }
+
+    /// Applies one verified Merchant Center result and refreshes the product's search row atomically.
+    func applyGMCExport(_ items: [MerchantItemRecord], for target: GMCProduct) throws {
+        try Task.checkCancellation()
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM merchant_items WHERE product_id = ?", arguments: [target.productID])
+            try db.insertRecords(items, onConflict: .replace)
+            try refreshGMCProduct(target.productID, items: items, in: db)
+        }
+        invalidateDashboardCache()
+    }
+
+    /// A localized category export covers only part of the catalog. Keep SKUs from other exports.
+    func applyGMCBatch(_ items: [MerchantItemRecord]) throws {
+        guard !items.isEmpty else { return }
+        try Task.checkCancellation()
+        try dbQueue.write { db in
+            try db.insertRecords(items, onConflict: .replace)
+            for productID in Set(items.map(\.productId)) {
+                try Task.checkCancellation()
+                let current = try MerchantItemRecord.filter(MerchantItemRecord.Columns.productId == productID).fetchAll(db)
+                try refreshGMCProduct(productID, items: current, in: db)
+            }
+        }
+        invalidateDashboardCache()
+    }
+
+    private func refreshGMCProduct(_ id: String, items: [MerchantItemRecord], in db: Database) throws {
+        guard var product = try ProductRecord.fetchOne(db, key: id) else {
+            throw GMCProductSyncError.unavailable("无法找到 GMC 数据对应的 BI 商品。")
+        }
+
+        // Prefer English for the display row, keeping all localized SKUs for product details.
+        let ordered = items.sorted {
+            let left = $0.itemId.lowercased().hasSuffix("_en")
+            let right = $1.itemId.lowercased().hasSuffix("_en")
+            return left == right ? $0.itemId < $1.itemId : left
+        }
+        if let representative = ordered.first {
+            product.title = representative.title ?? product.title
+            product.canonicalLink = representative.canonicalLink ?? product.canonicalLink
+        }
+        product.imageUrl = ordered.lazy.compactMap(\.imageUrl).first
+        product.customLabel0 = ordered.lazy.compactMap(\.customLabel0).first
+        product.customLabel1 = ordered.lazy.compactMap(\.customLabel1).first
+        product.customLabel2 = ordered.lazy.compactMap(\.customLabel2).first
+        product.customLabel3 = ordered.lazy.compactMap(\.customLabel3).first
+        product.customLabel4 = ordered.lazy.compactMap(\.customLabel4).first
+        product.missingInGmc = ordered.isEmpty
+        try product.update(db)
+        try db.execute(sql: "DELETE FROM product_search WHERE product_id = ?", arguments: [id])
+        try insertProductSearchRow(db, product: product)
+    }
+}

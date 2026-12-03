@@ -6,6 +6,8 @@ struct DashboardMaintenanceMenu: View {
     @Environment(DashboardSettingsNotifier.self) private var dashboardSettingsNotifier
     @Environment(BIDownloadStore.self) private var downloads
 
+    let refreshDashboard: @MainActor @Sendable () async -> Void
+
     @State private var showPurgeConfirmation = false
     @State private var pendingPurgeCount = 0
     @State private var isPurging = false
@@ -15,16 +17,42 @@ struct DashboardMaintenanceMenu: View {
     @State private var productDiagnosticsMessage: String?
     @State private var showProductDiagnosticsResult = false
     @State private var showReconcileConfirmation = false
+    @State private var showMerchantAPIProbe = false
+    @State private var showMerchantAPIImport = false
 
     var body: some View {
         Menu {
             if accountStore.activeAccount?.kind == .selfBuilt {
-                Button {
-                    downloads.synchronizeProductData(accountStore: accountStore)
-                } label: {
-                    Label("同步数据", systemImage: "arrow.clockwise")
+                Group {
+                    Button {
+                        downloads.synchronizeProductData(accountStore: accountStore, refreshDashboard: refreshDashboard)
+                    } label: {
+                        Label("同步数据", systemImage: "arrow.clockwise")
+                    }
+
+                    Button {
+                        downloads.synchronizeProductData(
+                            accountStore: accountStore, refreshDashboard: refreshDashboard, scope: .merchantCenter
+                        )
+                    } label: {
+                        Label("GMC 更新", systemImage: "arrow.down.circle")
+                    }
+                    .help("使用看板已有的投放数据，只更新 Merchant Center 商品资料")
+
+                    Button {
+                        showMerchantAPIImport = true
+                    } label: {
+                        Label("GMC API 下载与导入…", systemImage: "arrow.down.document")
+                    }
+                    .disabled(activeDatabaseClient == nil)
                 }
                 .disabled(accountStore.isImportInProgress || isPurging || isRunningProductDiagnostics)
+            }
+
+            Button {
+                showMerchantAPIProbe = true
+            } label: {
+                Label("GMC API 试读…", systemImage: "doc.badge.arrow.up")
             }
 
             Section("数据保留") {
@@ -51,6 +79,15 @@ struct DashboardMaintenanceMenu: View {
         .menuStyle(.borderedButton)
         .controlSize(.large)
         .help(maintenanceHelp)
+        .sheet(isPresented: $showMerchantAPIProbe) {
+            MerchantAPIProbeSheet()
+        }
+        .sheet(isPresented: $showMerchantAPIImport) {
+            if let client = activeDatabaseClient {
+                MerchantAPIImportSheet(client: client, accountName: accountName, workspaceRevision: accountStore.workspaceRevision)
+                    .id(client.accountID)
+            }
+        }
         .confirmationDialog(
             "确认清理过期数据？",
             isPresented: $showPurgeConfirmation,

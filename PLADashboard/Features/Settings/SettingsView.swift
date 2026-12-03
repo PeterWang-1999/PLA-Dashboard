@@ -1,3 +1,4 @@
+import SafariServices
 import SwiftUI
 
 struct SettingsView: View {
@@ -31,11 +32,11 @@ struct SettingsView: View {
         let accountName = accountStore.activeAccount?.name ?? accountID
 
         Form {
-            Section {
-                LabeledContent("当前账户", value: accountName)
-            } footer: {
-                Text("品类和数据保留设置仅对当前账户生效。")
-            }
+            AccountManagementSettings(
+                accountID: accountID,
+                accountName: accountName,
+                supportsBIData: accountStore.activeAccount?.kind == .selfBuilt
+            )
 
             Section {
                 Picker("每页行数", selection: $defaultPageSize) {
@@ -89,6 +90,115 @@ struct SettingsView: View {
     }
 }
 
+private struct AccountManagementSettings: View {
+    @Environment(BIDownloadStore.self) private var downloads
+    private enum BIConnectionAction: String, Identifiable {
+        case signIn
+        case changeAddress
+
+        var id: Self { self }
+    }
+
+    @State private var biConnectionAction: BIConnectionAction?
+    @State private var showsBrowserError = false
+    @State private var downloadFolderMessage: String?
+
+    let accountID: String
+    let accountName: String
+    let supportsBIData: Bool
+
+    private static let merchantCenterURL = URL(string: "https://merchants.google.com/")!
+    private var isBIConnected: Bool { downloads.connectedAccounts.contains(accountID) }
+
+    var body: some View {
+        Section {
+            LabeledContent("当前账户", value: accountName)
+            if supportsBIData {
+                LabeledContent("BI Data") {
+                    HStack(spacing: 8) {
+                        if downloads.busyAccount == accountID && !isBIConnected {
+                            ProgressView("正在检查登录…").controlSize(.small)
+                        } else {
+                            Text(isBIConnected ? "已登录" : "需要登录")
+                                .foregroundStyle(.secondary)
+                        }
+                        if isBIConnected {
+                            Button("更改地址…") { biConnectionAction = .changeAddress }
+                        } else {
+                            Button("登录 BI Data…") { biConnectionAction = .signIn }
+                                .disabled(downloads.busyAccount != nil)
+                        }
+                    }
+                }
+            }
+            LabeledContent("Merchant Center") {
+                HStack(spacing: 8) {
+                    Button("在 Safari 登录…") {
+                        let safari = URL(fileURLWithPath: "/Applications/Safari.app")
+                        NSWorkspace.shared.open(
+                            [Self.merchantCenterURL], withApplicationAt: safari, configuration: .init()
+                        ) { _, error in
+                            Task { @MainActor in showsBrowserError = error != nil }
+                        }
+                    }
+                    if supportsBIData {
+                        Button("扩展设置…") {
+                            SFSafariApplication.showPreferencesForExtension(withIdentifier: GMCProductSync.extensionID) { error in
+                                Task { @MainActor in showsBrowserError = error != nil }
+                            }
+                        }
+                    }
+                }
+            }
+            if supportsBIData {
+                LabeledContent("Safari 下载位置") {
+                    Button("选择文件夹…") {
+                        Task {
+                            do {
+                                let folder = try await GMCDownloadFolder.choose()
+                                downloadFolderMessage = "已授权访问「\(folder.lastPathComponent)」。"
+                            } catch is CancellationError {
+                                return
+                            } catch {
+                                downloadFolderMessage = error.localizedDescription
+                            }
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("账户管理")
+        } footer: {
+            if supportsBIData {
+                Text("首次同步前，请在 Safari 启用 Merchant Center 扩展、并允许它访问该网站。同步时会自动使用已登录的「所有商品」页面。如需授权下载位置，请选择 Safari 当前使用的文件夹。")
+            }
+        }
+        .task(id: accountID) {
+            if supportsBIData { downloads.checkConnection(accountID) }
+        }
+        .sheet(item: $biConnectionAction) { action in
+            BIConnectionSheet(
+                accountID: accountID,
+                portal: downloads.workspace(accountID).portal,
+                editsAddress: action == .changeAddress
+            )
+        }
+        .alert("Safari 下载位置", isPresented: Binding(
+            get: { downloadFolderMessage != nil },
+            set: { if !$0 { downloadFolderMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(downloadFolderMessage ?? "")
+        }
+        .alert("无法打开 Safari", isPresented: $showsBrowserError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请检查默认浏览器设置后重试。")
+        }
+    }
+}
+
 private struct BIDefaultCategorySettings: View {
     @Environment(BIDownloadStore.self) private var downloads
     @State private var draft = BIFilters()
@@ -98,6 +208,12 @@ private struct BIDefaultCategorySettings: View {
     @State private var isLoading = true
 
     let accountID: String
+
+    private struct OptionsRequest: Equatable {
+        let portal: URL?
+        let connected: Bool
+        let attempt: Int
+    }
 
     private var saved: [BICategory]? { downloads.workspace(accountID).defaultCategories }
     private var hasChanges: Bool {
@@ -139,7 +255,11 @@ private struct BIDefaultCategorySettings: View {
         } footer: {
             Text("同步数据和默认下载预设使用这些品类。可以同时选择同一层级的多个品类。")
         }
-        .task(id: refresh) {
+        .task(id: OptionsRequest(
+            portal: downloads.workspace(accountID).portal,
+            connected: downloads.connectedAccounts.contains(accountID),
+            attempt: refresh
+        )) {
             draft = BIFilters().usingDefaultCategories(saved)
             isLoading = true
             error = nil
