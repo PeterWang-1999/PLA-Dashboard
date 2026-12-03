@@ -12,6 +12,7 @@ transferButton.addEventListener("click", async () => {
     "wrong-page": "请在 Google OAuth Playground 页面操作。",
     "no-token": "请在 Playground 第 2 步获取或刷新 Access token。",
     "wrong-scope": "请在 Playground 授权 Merchant Center 的 content 范围。",
+    refreshing: "正在刷新 Access token。收到新令牌后会自动填入。",
     busy: "正在传递，请稍后。",
     unavailable: "无法读取页面。请确认 Safari 已允许扩展访问该网站。"
   };

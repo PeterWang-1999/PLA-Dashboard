@@ -139,25 +139,29 @@ struct ProductDetailSheet: View {
         VStack(spacing: 8) {
             HStack(spacing: 0) {
                 skuHeader("SKU", width: nil, alignment: .leading)
-                skuHeader("Cost", width: 78)
-                skuHeader("ROI", width: 70)
-                skuHeader("Clicks", width: 74)
-                skuHeader("Conv.", width: 70)
+                if detail.includesSKUPerformance {
+                    skuHeader("Cost", width: 78)
+                    skuHeader("ROI", width: 70)
+                    skuHeader("Clicks", width: 74)
+                    skuHeader("Conv.", width: 70)
+                } else {
+                    skuHeader("变体 ID", width: 94)
+                }
             }
             .padding(.horizontal, 12)
 
             if detail.skuRows.isEmpty {
                 ContentUnavailableView(
-                    "当前周期无 SKU 投放数据",
+                    detail.includesSKUPerformance ? "当前周期无 SKU 投放数据" : "暂无 GMC SKU",
                     systemImage: "tablecells",
-                    description: Text("该产品在当前看板周期内没有可展示的 SKU 指标。")
+                    description: Text(detail.includesSKUPerformance ? "该产品在当前看板周期内没有可展示的 SKU 指标。" : "同步 GMC 商品目录后可查看多语言 SKU。")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 4) {
                         ForEach(Array(detail.skuRows.enumerated()), id: \.element.id) { index, row in
-                            skuRow(row, isAlternate: index.isMultiple(of: 2) == false)
+                            skuRow(row, showsPerformance: detail.includesSKUPerformance, isAlternate: index.isMultiple(of: 2) == false)
                         }
                     }
                     .padding(.vertical, 2)
@@ -184,7 +188,7 @@ struct ProductDetailSheet: View {
         .foregroundStyle(.secondary)
     }
 
-    private func skuRow(_ row: ProductDetailSKURow, isAlternate: Bool) -> some View {
+    private func skuRow(_ row: ProductDetailSKURow, showsPerformance: Bool, isAlternate: Bool) -> some View {
         HStack(spacing: 0) {
             Text(row.itemID)
                 .lineLimit(1)
@@ -192,10 +196,14 @@ struct ProductDetailSheet: View {
                 .textSelection(.enabled)
                 .help(row.itemID)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(row.displayCost).frame(width: 78, alignment: .trailing)
-            Text(row.displayROI).frame(width: 70, alignment: .trailing)
-            Text(row.displayClicks).frame(width: 74, alignment: .trailing)
-            Text(row.displayConversions).frame(width: 70, alignment: .trailing)
+            if showsPerformance {
+                Text(row.displayCost).frame(width: 78, alignment: .trailing)
+                Text(row.displayROI).frame(width: 70, alignment: .trailing)
+                Text(row.displayClicks).frame(width: 74, alignment: .trailing)
+                Text(row.displayConversions).frame(width: 70, alignment: .trailing)
+            } else {
+                Text(row.variantID ?? "—").frame(width: 94, alignment: .trailing)
+            }
         }
         .font(.body.monospacedDigit())
         .foregroundStyle(.secondary)

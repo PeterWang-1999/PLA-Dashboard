@@ -55,20 +55,23 @@ final class ProductDetailTests: XCTestCase {
         XCTAssertEqual(leadingSKU.roi ?? 0, 5.0, accuracy: 0.0001)
     }
 
-    @MainActor
-    func testSelfBuiltViewModelRejectsProductDetail() async throws {
-        let viewModel = DashboardViewModel()
-        viewModel.configure(
-            databaseClient: try DatabaseClient.makeInMemoryForTesting(),
-            accountKind: .selfBuilt
-        )
-
-        do {
-            _ = try await viewModel.fetchProductDetail(productID: "10377544827155")
-            XCTFail("自建站不应开放 SKU 产品明细")
-        } catch let error as ProductDetailError {
-            XCTAssertEqual(error.localizedDescription, "产品明细目前仅支持三方站账户。")
+    func testSelfBuiltDetailUsesLocalizedMerchantSKUWithoutInventingAdMetrics() async throws {
+        let database = try DatabaseClient.makeInMemoryForTesting()
+        try await database.upsertProductLSINBatch([("123", "S123")], importId: "bi", importedAt: "2026-12-03")
+        let items = ["123_001_US_en", "123_001_ES_es"].map { itemID in
+            MerchantItemRecord(importId: "gmc-sync", itemId: itemID, productId: "123", variantId: "001",
+                               title: "Product", canonicalLink: "https://example.com/123", imageUrl: "https://example.com/123.png",
+                               customLabel0: "Featured", customLabel1: nil, customLabel2: nil, customLabel3: nil, customLabel4: nil)
         }
+        try await database.applyGMCBatch(items)
+
+        let detail = try await database.fetchProductDetail(
+            productID: "123", weekStarts: ["2026-11-29"], latestDataDay: "2026-12-03", accountKind: .selfBuilt
+        )
+        XCTAssertEqual(Set(detail.skuRows.map(\.itemID)), Set(items.map(\.itemId)))
+        XCTAssertEqual(detail.customLabels.first, "Featured")
+        XCTAssertFalse(detail.includesSKUPerformance)
+        XCTAssertTrue(ProductDetailExportCSVDocument(detail: detail).text.contains("SKU,Variant ID\n"))
     }
 
     private func writeTemporaryFile(name: String, contents: String) throws -> URL {

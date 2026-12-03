@@ -98,19 +98,21 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return ["active": false]
         }
         if request["action"] == "playgroundRequest" {
-            return ["active": true, "id": id.uuidString]
+            var reply: [String: Any] = ["active": true, "id": id.uuidString]
+            reply["rejectedFingerprint"] = pending.rejectedFingerprint
+            return reply
         }
 
         guard request["id"] == id.uuidString else { return ["active": false] }
         if request["action"] == "playgroundStatus" {
             guard let status = request["status"],
-                  ["no-tab", "unavailable", "no-token", "wrong-scope", "wrong-page", "multiple-tabs"].contains(status) else {
+                  ["no-tab", "unavailable", "no-token", "wrong-scope", "wrong-page", "multiple-tabs", "refreshing"].contains(status) else {
                 return ["active": false]
             }
             let statusURL = job.appendingPathComponent("status")
             // An unrelated Safari profile may report no page while the authorized page is already connected.
             if status == "no-tab", let prior = try? String(contentsOf: statusURL, encoding: .utf8),
-               ["no-token", "wrong-scope", "multiple-tabs", "unavailable"].contains(prior) {
+               ["no-token", "wrong-scope", "multiple-tabs", "unavailable", "refreshing"].contains(prior) {
                 return ["active": true]
             }
             try Data(status.utf8).write(to: statusURL, options: .atomic)
@@ -145,6 +147,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private struct PlaygroundRequest: Decodable {
         let publicKey: Data
         let expiresAt: Date
+        let rejectedFingerprint: String?
     }
 
     private struct PlaygroundResponse: Encodable {

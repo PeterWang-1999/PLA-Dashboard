@@ -2,6 +2,12 @@ import Foundation
 import GRDB
 
 extension DatabaseClient {
+    func gmcDownloadedProductIDs() throws -> Set<String> {
+        try dbQueue.read { db in
+            try Set(String.fetchAll(db, sql: "SELECT DISTINCT product_id FROM merchant_items"))
+        }
+    }
+
     static let currentImportSchemaVersion = 2
 
     // MARK: - Import jobs

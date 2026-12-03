@@ -11,6 +11,7 @@ struct ProductDetailModel: Sendable {
     let periodEnd: String
     /// 有投放/销售数据但在 GMC 目录中不存在的孤儿产品。
     let isMissingInGMC: Bool
+    var includesSKUPerformance = true
 }
 
 struct ProductDetailSKURow: Identifiable, Hashable, Sendable {
@@ -49,14 +50,11 @@ struct ProductDetailSKURow: Identifiable, Hashable, Sendable {
 }
 
 enum ProductDetailError: LocalizedError {
-    case unsupportedAccount
     case missingReportingPeriod
     case productNotFound
 
     var errorDescription: String? {
         switch self {
-        case .unsupportedAccount:
-            "产品明细目前仅支持三方站账户。"
         case .missingReportingPeriod:
             "当前看板没有可用的数据周期。"
         case .productNotFound:

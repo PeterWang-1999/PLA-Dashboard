@@ -101,6 +101,9 @@ struct RootView: View {
         .onChange(of: settingsRevision) { _, _ in
             dashboardViewModel.handleSettingsDidChange()
         }
+        .onChange(of: accountStore.merchantProductRevision) { _, _ in
+            dashboardViewModel.refreshMerchantProductRows()
+        }
         .alert("无法切换账户", isPresented: $showImportBlockingAlert) {
             Button("好", role: .cancel) {}
         } message: {

@@ -34,6 +34,22 @@ Ador - 产品数据
         XCTAssertTrue(viewModel.showsEmptyState)
     }
 
+    func testReloadingFilterCatalogLeavesCurrentSelectionsAndSearchIntact() async throws {
+        let model = DashboardViewModel()
+        model.configure(databaseClient: try DatabaseClient.makeInMemoryForTesting(), accountKind: .selfBuilt)
+        model.selectedCategoryFilter = .plaPath("Toys & Hobbies > Costumes")
+        model.selectedCustomLabelFilter = .value(column: "自定义标签 0", value: "Featured")
+        model.selectedProductTag = "高效产品"
+        model.searchText = "123"
+        model.currentPage = 2
+        await model.reloadFilterCatalogsFromDatabase()
+        XCTAssertEqual(model.selectedCategoryFilter, .plaPath("Toys & Hobbies > Costumes"))
+        XCTAssertEqual(model.selectedCustomLabelFilter, .value(column: "自定义标签 0", value: "Featured"))
+        XCTAssertEqual(model.selectedProductTag, "高效产品")
+        XCTAssertEqual(model.searchText, "123")
+        XCTAssertEqual(model.currentPage, 2)
+    }
+
     func testPaginationCanJumpToFirstAndLastPage() {
         let viewModel = DashboardViewModel()
         viewModel.totalPages = 25

@@ -17,11 +17,12 @@ final class BIDownloadStore {
         case preparingMerchantCenter
         case merchantCenter(completed: Int, total: Int, message: String)
         case merchantAPI(MerchantAPICatalogImport.Progress, importedSKUs: Int)
+        case renewingMerchantAPI(String)
         case cancelling
 
         var canCancel: Bool {
             switch self {
-            case .connecting, .downloading, .importing, .preparingMerchantCenter, .merchantCenter, .merchantAPI: true
+            case .connecting, .downloading, .importing, .preparingMerchantCenter, .merchantCenter, .merchantAPI, .renewingMerchantAPI: true
             case .finishing, .cancelling: false
             }
         }
@@ -224,7 +225,7 @@ final class BIDownloadStore {
         let clock = ContinuousClock()
         var lastRefresh: ContinuousClock.Instant?
         defer {
-            if needsRefresh { accountStore.notifyDataChanged(accountID: client.accountID) }
+            if needsRefresh { accountStore.notifyMerchantProductsChanged(accountID: client.accountID) }
         }
         do {
             let targets = try await client.gmcAPITargets(categories: categories)
@@ -233,18 +234,25 @@ final class BIDownloadStore {
                 return
             }
             let spend = try await client.gmcAPISpendByProduct()
+            let existing = try await client.gmcDownloadedProductIDs()
             let summary = try await MerchantAPICatalogImport.download(
-                merchantID: merchantID, accessToken: token, categories: targets, spendByProduct: spend
+                merchantID: merchantID, accessToken: token, categories: targets, spendByProduct: spend,
+                existingProductIDs: existing, refreshToken: { rejected in
+                    try await self.renewMerchantAPI(rejected: rejected)
+                }
             ) { update in
                 progress = update
-                if !Task.isCancelled { self.syncPhase = .merchantAPI(update, importedSKUs: imported) }
+                if !Task.isCancelled {
+                    if case .renewingMerchantAPI = self.syncPhase { return }
+                    self.syncPhase = .merchantAPI(update, importedSKUs: imported)
+                }
             } importBatch: { batch in
                 try await client.applyGMCBatch(batch.items)
                 imported += batch.items.count
                 needsRefresh = true
                 let now = clock.now
                 if lastRefresh.map({ now - $0 >= .seconds(1.5) }) ?? true {
-                    accountStore.notifyDataChanged(accountID: client.accountID)
+                    accountStore.notifyMerchantProductsChanged(accountID: client.accountID)
                     lastRefresh = now
                     needsRefresh = false
                 }
@@ -266,6 +274,17 @@ final class BIDownloadStore {
             }
             syncResult = "已导入 \(imported) 条 SKU。\(reason)"
         }
+    }
+
+    private func renewMerchantAPI(rejected: String) async throws -> String {
+        let prior = syncPhase
+        syncPhase = .renewingMerchantAPI("令牌已过期，正在等待 Safari 刷新…")
+        let token = try await GMCPlaygroundBridge.accessToken(replacing: rejected) { status in
+            if !Task.isCancelled { self.syncPhase = .renewingMerchantAPI(status) }
+        }
+        try Task.checkCancellation()
+        syncPhase = prior
+        return token
     }
 
     private func runProductSync(

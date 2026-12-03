@@ -69,6 +69,46 @@ struct MerchantAPICatalogImportTests {
     }
 
     @Test
+    func productsWithoutGMCPrecedePreviouslyDownloadedProducts() async throws {
+        var targetedIDs: [String] = []
+        _ = try await MerchantAPICatalogImport.run(
+            categories: [costumes: ["S11705490": "11705490"], games: ["S456": "456"]],
+            spendByProduct: ["11705490": 900, "456": 10], existingProductIDs: ["11705490"],
+            search: { query, _ in
+                if query.contains("LIMIT 20") { return try page(query.contains("Historical") ? [costumeRow()] : [gameRow()]) }
+                targetedIDs.append(query.contains("(456)") ? "456" : "11705490")
+                return try page([])
+            },
+            readProduct: { _ in Issue.record("No candidate SKU was returned"); return nil },
+            onProgress: { _ in },
+            importBatch: { _ in Issue.record("Nothing should be imported") }
+        )
+        #expect(targetedIDs == ["456", "456", "11705490", "11705490"])
+    }
+
+    @Test
+    func simultaneousUnauthorizedRequestsShareOneRefresh() async throws {
+        actor RenewalCount {
+            var count = 0
+            func renew() async throws -> String {
+                count += 1
+                try await Task.sleep(for: .milliseconds(20))
+                return "replacement"
+            }
+        }
+        let counter = RenewalCount()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let access = MerchantAPIAccess(token: "rejected", session: session) { _ in try await counter.renew() }
+        async let first = access.renew(rejected: "rejected")
+        async let second = access.renew(rejected: "rejected")
+        let tokens = try await [first, second]
+        #expect(tokens == ["replacement", "replacement"])
+        #expect(try await access.renew(rejected: "rejected") == "replacement")
+        #expect(await counter.count == 1)
+    }
+
+    @Test
     func streamsDetailWritesInChunks() async throws {
         let rows = (0..<40).map { index in
             var row = costumeRow()

@@ -48,7 +48,7 @@ struct BISyncProgressBanner: View {
 
     private var title: String {
         switch phase {
-        case .preparingMerchantCenter, .merchantCenter, .merchantAPI: "同步 Merchant Center"
+        case .preparingMerchantCenter, .merchantCenter, .merchantAPI, .renewingMerchantAPI: "同步 Merchant Center"
         case .cancelling: "同步数据"
         default: "同步 BI 数据"
         }
@@ -70,6 +70,8 @@ struct BISyncProgressBanner: View {
             return "\(message) · 已处理 \(completed) / \(total) 批"
         case let .merchantAPI(progress, importedSKUs):
             return "\(progress.category) · \(progress.language) · \(progress.message) · 已导入 \(importedSKUs) 条 SKU"
+        case let .renewingMerchantAPI(message):
+            return message
         case .cancelling:
             return "正在取消同步…"
         }

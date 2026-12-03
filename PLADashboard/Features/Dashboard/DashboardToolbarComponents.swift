@@ -104,28 +104,65 @@ struct DashboardToolbarCategoryFilter: View {
     @Bindable var viewModel: DashboardViewModel
 
     var body: some View {
+        CategoryToolbarMenu(
+            groups: viewModel.categoryCatalog.groups,
+            plaCategories: viewModel.plaCategories,
+            selection: $viewModel.selectedCategoryFilter
+        )
+        .modifier(DashboardToolbarFilterEmptyHelp(message: viewModel.categoryFilterEmptyHelp))
+    }
+}
+
+struct CategoryToolbarMenu: View {
+    let groups: [GoogleProductCategoryCatalog.Group]
+    var plaCategories: [PlaCategoryNode] = []
+    @Binding var selection: CategoryFilterSelection
+
+    var body: some View {
+        HStack(spacing: 4) {
+            categoryMenu
+                .menuIndicator(selection.isFiltered ? .hidden : .visible)
+
+            if selection.isFiltered {
+                Button {
+                    selection = .all
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除类目筛选")
+                .help("清除类目筛选")
+            }
+        }
+    }
+
+    private var categoryMenu: some View {
         Menu {
             Button(CategoryFilterSelection.defaultTitle) {
-                viewModel.selectedCategoryFilter = .all
+                selection = .all
             }
 
             Divider()
 
-            ForEach(viewModel.plaCategories) { category in
-                PlaCategoryMenuItem(category: category, selection: $viewModel.selectedCategoryFilter)
+            ForEach(plaCategories) { category in
+                PlaCategoryMenuItem(category: category, selection: $selection)
             }
-            ForEach(viewModel.categoryCatalog.groups) { group in
+            ForEach(groups) { group in
                 if group.hasLevel3Children {
                     Menu(group.level2) {
                         Button("全部 \(group.level2)") {
-                            viewModel.selectedCategoryFilter = .level2(group.level2)
+                            selection = .level2(group.level2)
                         }
 
                         Divider()
 
                         ForEach(group.level3, id: \.self) { level3 in
                             Button(level3) {
-                                viewModel.selectedCategoryFilter = .level3(
+                                selection = .level3(
                                     level2: group.level2,
                                     level3: level3
                                 )
@@ -134,20 +171,19 @@ struct DashboardToolbarCategoryFilter: View {
                     }
                 } else {
                     Button(group.level2) {
-                        viewModel.selectedCategoryFilter = .level2(group.level2)
+                        selection = .level2(group.level2)
                     }
                 }
             }
         } label: {
             DashboardToolbarFilterLabel(
-                title: viewModel.selectedCategoryFilter.menuTitle,
-                usesPrimaryStyle: viewModel.isCategoryFilterActive
+                title: selection.menuTitle,
+                usesPrimaryStyle: selection.isFiltered
             )
         }
         .dashboardToolbarPullDownMenuChrome()
         .accessibilityLabel("类目筛选")
-        .accessibilityValue(viewModel.selectedCategoryFilter.menuTitle)
-        .modifier(DashboardToolbarFilterEmptyHelp(message: viewModel.categoryFilterEmptyHelp))
+        .accessibilityValue(selection.menuTitle)
     }
 }
 

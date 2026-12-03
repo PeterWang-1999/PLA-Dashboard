@@ -75,12 +75,6 @@ struct DashboardView: View {
                     }
                 )
             }
-            .onChange(of: accountKind) { _, newKind in
-                if newKind != .thirdParty {
-                    selectedProductIDs.removeAll()
-                    presentedProduct = nil
-                }
-            }
             .fileExporter(
                 isPresented: $isPresentingExporter,
                 document: exportDocument,
@@ -159,8 +153,7 @@ struct DashboardView: View {
     }
 
     private var openSelectedProductDetailAction: (() -> Void)? {
-        guard accountKind == .thirdParty,
-              let productID = selectedProductIDs.first,
+        guard let productID = selectedProductIDs.first,
               viewModel.rows.contains(where: { $0.id == productID }) else {
             return nil
         }
@@ -192,8 +185,7 @@ struct DashboardView: View {
     }
 
     private func openProductDetail(_ productID: ProductPerformanceRowModel.ID) {
-        guard accountKind == .thirdParty,
-              let row = viewModel.rows.first(where: { $0.id == productID }) else {
+        guard let row = viewModel.rows.first(where: { $0.id == productID }) else {
             return
         }
         presentedProduct = row

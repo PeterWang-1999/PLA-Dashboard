@@ -10,7 +10,7 @@ function isPlaygroundURL(rawURL) {
   }
 }
 
-function readPlaygroundAccessToken() {
+async function readPlaygroundAccessToken(rejectedFingerprint, requestID) {
   // Executed in the extension's isolated world. Recheck after tab navigation.
   if (location.origin !== "https://developers.google.com" ||
       !["/oauthplayground", "/oauthplayground/"].includes(location.pathname)) {
@@ -23,16 +23,32 @@ function readPlaygroundAccessToken() {
   }
   const token = document.getElementById("access_token_field")?.value?.trim();
   const remaining = document.getElementById("countDownValue")?.textContent?.trim();
-  if (!token || (remaining && Number(remaining) <= 5)) return {status: "no-token"};
-  if (!/^[A-Za-z0-9._~+/=-]{20,4096}$/.test(token)) return {status: "no-token"};
-  return {status: "ready", token};
+  const usable = token && /^[A-Za-z0-9._~+/=-]{20,4096}$/.test(token) && !(remaining && Number(remaining) <= 5);
+  if (usable) {
+    if (!rejectedFingerprint) return {status: "ready", token};
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    if (fingerprint !== rejectedFingerprint) return {status: "ready", token};
+  }
+  if (!rejectedFingerprint || !requestID) return {status: "no-token"};
+
+  // Let Playground exchange its own refresh token. The extension never reads that field.
+  const previousAttempt = globalThis.plaGMCPlaygroundRefresh;
+  if (previousAttempt?.id === requestID) {
+    return {status: Date.now() - previousAttempt.time < 12_000 ? "refreshing" : "no-token"};
+  }
+  const button = document.getElementById("refreshAccessToken");
+  if (!button || button.disabled || button.classList.contains("disabled")) return {status: "no-token"};
+  globalThis.plaGMCPlaygroundRefresh = {id: requestID, time: Date.now()};
+  button.click();
+  return {status: "refreshing"};
 }
 
 let playgroundTransferActive = false;
 function playgroundPageRequest(message) {
   if (message.action === "playgroundRequest") return {action: "playgroundRequest"};
   if (typeof message.id !== "string") return;
-  if (message.action === "playgroundStatus" && ["no-token", "wrong-scope"].includes(message.status)) {
+  if (message.action === "playgroundStatus" && ["no-token", "wrong-scope", "refreshing"].includes(message.status)) {
     return {action: "playgroundStatus", id: message.id, status: message.status};
   }
   if (message.action === "playgroundToken" && typeof message.accessToken === "string") {
@@ -62,7 +78,8 @@ async function transferPlaygroundToken({activeOnly = false, multipleConnectedPag
     if (!tab || tab.id == null) return await report("no-tab");
 
     const [injection] = await browser.scripting.executeScript({
-      target: {tabId: tab.id, frameIds: [0]}, func: readPlaygroundAccessToken
+      target: {tabId: tab.id, frameIds: [0]}, func: readPlaygroundAccessToken,
+      args: [pending.rejectedFingerprint ?? null, pending.id]
     });
     const result = injection?.result;
     if (result?.status !== "ready") return await report(result?.status ?? "no-token");

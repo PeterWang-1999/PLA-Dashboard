@@ -26,10 +26,10 @@
     try {
       const pending = await send({action: "playgroundRequest"});
       if (!pending?.id) return;
-      const result = readPlaygroundAccessToken();
+      const result = await readPlaygroundAccessToken(pending.rejectedFingerprint, pending.id);
       if (result.status === "ready") {
         await send({action: "playgroundToken", id: pending.id, accessToken: result.token});
-      } else if (["no-token", "wrong-scope"].includes(result.status)) {
+      } else if (["no-token", "wrong-scope", "refreshing"].includes(result.status)) {
         await send({action: "playgroundStatus", id: pending.id, status: result.status});
       }
     } catch {

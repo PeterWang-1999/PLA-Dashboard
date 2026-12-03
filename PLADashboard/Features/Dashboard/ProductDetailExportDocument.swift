@@ -12,12 +12,11 @@ struct ProductDetailExportCSVDocument: FileDocument {
             "# product_id=\(Self.escape(detail.productID))",
             "# period_start=\(detail.periodStart)",
             "# period_end=\(detail.periodEnd)",
-            "SKU,Variant ID,Currency,Cost,ROI,Clicks,Conversions,Conversion Value",
+            detail.includesSKUPerformance ? "SKU,Variant ID,Currency,Cost,ROI,Clicks,Conversions,Conversion Value" : "SKU,Variant ID",
         ]
         lines += detail.skuRows.map { row in
-            [
-                row.itemID,
-                row.variantID ?? "",
+            let identifiers = [row.itemID, row.variantID ?? ""]
+            let metrics = [
                 row.currencyCode,
                 row.displayCost,
                 row.displayROI,
@@ -25,8 +24,9 @@ struct ProductDetailExportCSVDocument: FileDocument {
                 row.displayConversions,
                 DashboardMetricFormatter.formatCurrencyFromCents(row.conversionValueCents),
             ]
-            .map(Self.escape)
-            .joined(separator: ",")
+            return (detail.includesSKUPerformance ? identifiers + metrics : identifiers)
+                .map(Self.escape)
+                .joined(separator: ",")
         }
         text = lines.joined(separator: "\n")
     }

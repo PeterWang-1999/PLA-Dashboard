@@ -17,10 +17,16 @@ final class AccountStore {
     private(set) var workspaceRevision: UInt = 0
     /// 所有窗口共享当前账户的已完成数据变更。
     private(set) var dataRevision: UInt = 0
+    private(set) var merchantProductRevision: UInt = 0
 
     func notifyDataChanged(accountID: String) {
         guard phase == .ready, activeAccountID == accountID else { return }
         dataRevision &+= 1
+    }
+
+    func notifyMerchantProductsChanged(accountID: String) {
+        guard phase == .ready, activeAccountID == accountID else { return }
+        merchantProductRevision &+= 1
     }
     private(set) var isSwitchingAccount = false
     private var activeImportID: UUID?

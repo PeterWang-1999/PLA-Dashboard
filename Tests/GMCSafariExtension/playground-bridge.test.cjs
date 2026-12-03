@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {createHash, webcrypto} = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -13,6 +14,8 @@ function environment({pending = true, tabs = [{id: 3, active: true, url: playgro
   const injections = [];
   const context = vm.createContext({
     URL,
+    crypto: webcrypto,
+    TextEncoder,
     location: new URL(playground),
     document: {getElementById: id => {
       if (id === "access_token_field") return {value: sample};
@@ -29,10 +32,10 @@ function environment({pending = true, tabs = [{id: 3, active: true, url: playgro
       },
       tabs: {query: async query => query.active ? tabs.filter(tab => tab.active) : tabs},
       scripting: {
-        executeScript: async ({target, func}) => {
+        executeScript: async ({target, func, args}) => {
           injections.push(target.tabId);
           context.location = new URL(tabs.find(t => t.id === target.tabId).url);
-          return [{result: func()}];
+          return [{result: await func(...args)}];
         }
       }
     }
@@ -51,6 +54,26 @@ test("the bridge only reads a token for a pending app request", async () => {
   assert.deepEqual(running.injections, [3]);
   assert.equal(running.messages[1].id, "test-id");
   assert.equal(running.messages[1].accessToken, sample);
+});
+
+test("an expired app token triggers one Playground refresh and rejects the old token", async () => {
+  const {context} = environment();
+  let token = sample;
+  let clicks = 0;
+  context.document.getElementById = id => {
+    if (id === "access_token_field") return {value: token};
+    if (id === "countDownValue") return {textContent: "90"};
+    assert.equal(id, "refreshAccessToken");
+    return {classList: {contains: () => false}, click: () => { clicks++; }};
+  };
+  const fingerprint = createHash("sha256").update(sample).digest("hex");
+  assert.equal((await context.readPlaygroundAccessToken(fingerprint, "renewal-id")).status, "refreshing");
+  assert.equal((await context.readPlaygroundAccessToken(fingerprint, "renewal-id")).status, "refreshing");
+  assert.equal(clicks, 1);
+  token = "fresh-access-token-for-local-test";
+  const result = await context.readPlaygroundAccessToken(fingerprint, "renewal-id");
+  assert.equal(result.status, "ready");
+  assert.equal(result.token, token);
 });
 
 test("origin, route, OAuth scope, token lifetime and ambiguous Safari tabs are checked", async () => {

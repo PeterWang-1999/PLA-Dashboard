@@ -151,12 +151,32 @@ private actor CategoryAdReader {
 
 struct CategoryWeeklyView: View {
     let accountID: String
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(BIDownloadStore.self) private var store
     @State private var rows: [CategoryWeek] = []
-    @State private var parent = ""
     @State private var error: String?
     @State private var ads: [[String]: CategoryAdTotals] = [:]
-    @State private var hoveredTrendWeek: String?
+    private static let reportHeaderHeight: CGFloat = 35
+
+    @State private var parentHeaderTop: CGFloat?
+    @State private var childHeaderTop: CGFloat?
+    @State private var reportScrollOffset: CGFloat = 0
+    @State private var parentTableFrame: CGRect = .zero
+    @State private var childTableFrame: CGRect = .zero
+    @State private var parentTableOffset: CGFloat = 0
+    @State private var childTableOffset: CGFloat = 0
+    @State private var reportWidth: CGFloat = 0
+    @State private var trendScrollRequest = 0
+
+    private static let pageInset: CGFloat = 20
+    private static let columnSpacing: CGFloat = 16
+    private static let cellInset: CGFloat = 12
+    private var categoryWidth: CGFloat { min(320, max(200, reportWidth * 0.19)) }
+    private var metricWidth: CGFloat {
+        let count = CGFloat(CategoryMetric.allCases.count + 1)
+        return max(96, (reportWidth - categoryWidth - 2 * Self.cellInset) / count - Self.columnSpacing)
+    }
     @State private var trendCategory = ["Total", "Total"]
 
     private var adRuns: [BIDownloadRun] {
@@ -170,38 +190,116 @@ struct CategoryWeeklyView: View {
     }
     private var week: String { rows.map(\.week).max() ?? "" }
     private var current: [CategoryWeek] { rows.filter { $0.week == week } }
-    private var parents: [CategoryWeek] { ordered(current.filter { $0.child == "Total" && $0.parent != "Total" }) }
+    private var activeCategories: [CategoryWeek] {
+        current.filter { $0.parent != "Total" && ($0.spend ?? $0.dailySpend ?? 0) != 0 }
+    }
+    private var parents: [CategoryWeek] {
+        ordered(activeCategories.filter { $0.child == "Total" })
+    }
+    private var children: [CategoryWeek] {
+        ordered(activeCategories.filter {
+            $0.child != "Total" && (trendCategory[0] == "Total" || $0.parent == trendCategory[0])
+        })
+    }
+    private var categoryTitle: String {
+        if trendCategory[1] != "Total" { return trendCategory[1] }
+        return trendCategory[0] == "Total" ? "全部类目" : trendCategory[0]
+    }
     private func ordered(_ values: [CategoryWeek]) -> [CategoryWeek] {
         values.sorted { ($0.dailySpend ?? $0.spend ?? 0) > ($1.dailySpend ?? $1.spend ?? 0) }
     }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let error { Text(error).foregroundStyle(.secondary) }
-            if rows.isEmpty {
-                ContentUnavailableView("暂无类目周报", systemImage: "tablecells", description: Text("点击工具栏中的「更新周报」，从 BI Data 下载报表。"))
-            } else {
-                trend
-                HStack {
-                    Text("二级类目当周数据").font(.headline)
-                    Text(trendWeekLabel(week)).foregroundStyle(.secondary)
-                    if let days = dayCount(for: week), days < 7 {
-                        Text("已统计 \(Int(days))/7 天").foregroundStyle(.secondary)
+    private var reportSubtitle: String {
+        guard !week.isEmpty else { return "" }
+        let label = trendWeekLabel(week)
+        guard let days = dayCount(for: week), days < 7 else { return label }
+        return "\(label) · 已统计 \(Int(days))/7 天"
+    }
+
+    private var reportScrollView: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16, pinnedViews: pinnedReportViews) {
+                if let error { Text(error).foregroundStyle(.secondary) }
+                if rows.isEmpty {
+                    ContentUnavailableView("暂无类目周报", systemImage: "tablecells", description: Text("点击工具栏中的「更新周报」，从 BI Data 下载报表。"))
+                } else {
+                    reportOverview.id("categoryWeeklyTrend")
+                    tableTitle("二级类目当周数据", count: parents.count)
+                    reportTable(parents, child: false)
+                    tableTitle("三级类目当周数据", count: children.count,
+                               scope: trendCategory[0] == "Total" ? nil : trendCategory[0])
+                        .padding(.top, 12)
+                    reportTable(children, child: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Self.pageInset)
+            .coordinateSpace(name: "categoryReportContent")
+            // The bar adds its height to the scroll inset. Cancel that layout
+            // change so the rows stay at the same screen position on handoff.
+            .padding(.top, dockedTable == nil ? 0 : -Self.reportHeaderHeight)
+        }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            max(0, geometry.size.width - 2 * Self.pageInset)
+        } action: { reportWidth = $0 }
+    }
+
+    private var pinnedReportViews: PinnedScrollableViews {
+        if #available(macOS 26, *) { return [] }
+        return [.sectionHeaders]
+    }
+
+    private var dockedTable: Bool? {
+        guard !rows.isEmpty else { return nil }
+        if let childHeaderTop, childTableFrame.height > 0,
+           reportScrollOffset >= childHeaderTop, reportScrollOffset < childTableFrame.maxY {
+            return true
+        }
+        if let parentHeaderTop, parentTableFrame.height > 0,
+           reportScrollOffset >= parentHeaderTop, reportScrollOffset < parentTableFrame.maxY {
+            return false
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private var reportContent: some View {
+        if #available(macOS 26, *) {
+            reportScrollView
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top
+                } action: { _, offset in
+                    reportScrollOffset = offset
+                }
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    if let child = dockedTable {
+                        reportTableHeader(offset: child ? childTableOffset : parentTableOffset)
+                            .padding(.horizontal, Self.pageInset)
                     }
                 }
-                reportTable(parents, child: false)
-                HStack {
-                    Text("三级类目当周数据").font(.headline)
-                    Picker("二级类目", selection: $parent) {
-                        Text("全部").tag("")
-                        ForEach(parents) { Text($0.parent).tag($0.parent) }
-                    }.fixedSize()
-                }
-                reportTable(ordered(current.filter { $0.child != "Total" && (parent.isEmpty || $0.parent == parent) }), child: true)
-            }
+        } else {
+            reportScrollView
         }
-        .padding()
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            reportContent
+                .onChange(of: trendScrollRequest) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
+                        proxy.scrollTo("categoryWeeklyTrend", anchor: .top)
+                    }
+                }
+        }
         .navigationTitle("类目周报")
+        .navigationSubtitle(reportSubtitle)
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                CategoryToolbarMenu(groups: reportCategoryGroups, selection: reportCategorySelection)
+                    .disabled(rows.isEmpty)
+            }
+            if #available(macOS 26, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button(action: refreshReport) {
                     Label("更新周报", systemImage: "arrow.clockwise")
@@ -210,20 +308,37 @@ struct CategoryWeeklyView: View {
                 .help("更新周报")
             }
         }
-        .onChange(of: week) {
-            parent = ""
-            trendCategory = ["Total", "Total"]
-        }
-        .onChange(of: parent) { _, selection in
-            if selection != trendCategory[0] {
-                trendCategory = [selection.isEmpty ? "Total" : selection, "Total"]
-            }
-        }
         .task(id: [run?.id.uuidString ?? ""] + adRuns.map { $0.id.uuidString + $0.status.rawValue }) {
             if let run, let url = store.downloadURL(for: run, accountID: accountID) {
                 await load(url, details: adRuns.allSatisfy { $0.status == .completed }
                     ? adRuns.compactMap { store.downloadURL(for: $0, accountID: accountID) } : [])
             }
+        }
+    }
+
+    private var reportCategoryGroups: [GoogleProductCategoryCatalog.Group] {
+        let groups = Dictionary(grouping: activeCategories, by: \.parent)
+        return groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { parent in
+            let children = Set(groups[parent, default: []].map(\.child).filter { $0 != "Total" })
+            return .init(level2: parent, level3: children.sorted {
+                $0.localizedStandardCompare($1) == .orderedAscending
+            })
+        }
+    }
+
+    private var reportCategorySelection: Binding<CategoryFilterSelection> {
+        Binding {
+            if trendCategory[0] == "Total" { return .all }
+            if trendCategory[1] == "Total" { return .level2(trendCategory[0]) }
+            return .level3(level2: trendCategory[0], level3: trendCategory[1])
+        } set: { selection in
+            switch selection {
+            case .all: trendCategory = ["Total", "Total"]
+            case .level2(let parent): trendCategory = [parent, "Total"]
+            case .level3(let parent, let child): trendCategory = [parent, child]
+            case .plaPath: return
+            }
+            trendScrollRequest += 1
         }
     }
 
@@ -252,7 +367,7 @@ struct CategoryWeeklyView: View {
                 } catch {
                     try Task.checkCancellation()
                     rows = data
-                    parent = ""
+                    trendCategory = ["Total", "Total"]
                     ads = [:]
                     self.error = "广告指标读取失败。\(error.localizedDescription)"
                     return
@@ -261,23 +376,145 @@ struct CategoryWeeklyView: View {
             try Task.checkCancellation()
             ads = adData
             rows = data
-            parent = ""
+            trendCategory = ["Total", "Total"]
             error = nil
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
-    private var trend: some View {
-        let series = rows.filter { [$0.parent, $0.child] == trendCategory }.sorted { $0.week < $1.week }
-        let label = trendCategory[1] == "Total"
-            ? (trendCategory[0] == "Total" ? "全部类目" : trendCategory[0]) : trendCategory[1]
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("周趋势 · \(label)").font(.headline)
-                if trendCategory[0] != "Total" {
-                    Button("查看整体") { trendCategory = ["Total", "Total"] }
+    private var reportOverview: some View {
+        let metrics: [CategoryMetric] = [.spend, .sales, .roi, .adROI]
+        let selected = current.first { [$0.parent, $0.child] == trendCategory }
+        let priorWeek = previousWeek()
+        let prior = rows.first { $0.week == priorWeek && [$0.parent, $0.child] == trendCategory }
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(categoryTitle)
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
+                                      count: reportWidth >= 660 ? 4 : 2), spacing: 12) {
+                ForEach(metrics) { metric in
+                    let value = selected.flatMap { metricValue(metric, $0) }
+                    let delta = change(value, prior.flatMap { metricValue(metric, $0) })
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(metric.rawValue).font(.subheadline).foregroundStyle(.secondary)
+                        Text(metric == .spend || metric == .sales
+                             ? value.map { trendCurrency($0, digits: 2) } ?? "—"
+                             : formatted(value, for: metric))
+                            .font(.title3.weight(.semibold)).monospacedDigit()
+                        if delta != "—" {
+                            Text("周环比 \(delta)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 67, alignment: .topLeading)
+                    .padding(12)
+                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityElement(children: .combine)
                 }
             }
+            if reportWidth >= 1120 {
+                Grid(alignment: .topLeading, horizontalSpacing: 20) {
+                    GridRow {
+                        reportCard(fillHeight: true) { trend }
+                        reportCard(fillHeight: true) { spendRanking }
+                            .frame(width: min(420, reportWidth * 0.30))
+                    }
+                }
+            } else {
+                reportCard { trend }
+                reportCard { spendRanking }
+            }
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func reportCard<Content: View>(fillHeight: Bool = false,
+                                          @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil,
+                   alignment: .topLeading)
+            .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private static let rankingSpendWidth: CGFloat = 82
+    private static let rankingROIWidth: CGFloat = 64
+
+    private var spendRanking: some View {
+        let showChildren = trendCategory[0] != "Total"
+        let ranked = Array((showChildren ? children : parents).filter { ($0.dailySpend ?? 0) > 0 }.prefix(5))
+        let maximum = ranked.first?.dailySpend ?? 1
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("日均消费排行").font(.headline).accessibilityAddTraits(.isHeader)
+                Text(showChildren ? "三级类目 · 前 5 名" : "二级类目 · 前 5 名")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if ranked.isEmpty {
+                Text("暂无消费数据").foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 8) {
+                    Text("类目")
+                    Spacer(minLength: 0)
+                    Text("日均消费").frame(width: Self.rankingSpendWidth, alignment: .trailing)
+                    Text("绩效 ROI").frame(width: Self.rankingROIWidth, alignment: .trailing)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            }
+            ForEach(ranked) { row in
+                let name = showChildren ? row.child : row.parent
+                let value = row.dailySpend ?? 0
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Button(name) { selectCategory(row) }
+                            .buttonStyle(.link)
+                            .lineLimit(1)
+                            .help(name)
+                        Spacer(minLength: 0)
+                        let spend = trendCurrency(value, digits: 0)
+                        let roi = formatted(metricValue(.roi, row), for: .roi)
+                        Text(spend)
+                            .frame(width: Self.rankingSpendWidth, alignment: .trailing)
+                            .accessibilityLabel("日均消费 \(spend)")
+                        Text(roi)
+                            .frame(width: Self.rankingROIWidth, alignment: .trailing)
+                            .accessibilityLabel("绩效 ROI \(roi)")
+                    }
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    GeometryReader { geometry in
+                        Capsule().fill(Color.primary.opacity(0.06))
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(Color(red: 0.43, green: 0.52, blue: 0.64))
+                                    .frame(width: geometry.size.width * value / maximum)
+                            }
+                    }
+                    .frame(height: 5)
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    private func tableTitle(_ title: String, count: Int, scope: String? = nil) -> some View {
+        HStack(spacing: 10) {
+            Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            Text(scope.map { "\($0) · \(count) 个类目" } ?? "\(count) 个类目")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private func selectCategory(_ row: CategoryWeek) {
+        trendCategory = [row.parent, row.child]
+        trendScrollRequest += 1
+    }
+
+    private var trend: some View {
+        let series = rows.filter { [$0.parent, $0.child] == trendCategory }.sorted { $0.week < $1.week }
+        return VStack(alignment: .leading, spacing: 6) {
             if series.isEmpty {
+                Text("周趋势").font(.headline)
                 Text("暂无趋势数据").foregroundStyle(.secondary).frame(height: 52)
             } else {
                 trendChart(series)
@@ -286,45 +523,66 @@ struct CategoryWeeklyView: View {
     }
 
     private func trendChart(_ series: [CategoryWeek]) -> some View {
-        let amountNames = ["消费", "销售", "边贡"]
+        let amountNames = ["日均消费", "日均销售", "渠道边贡"]
         let roiMetrics: [CategoryMetric] = [.roi, .adROI]
         let amounts = series.map { row in
             [row.dailySpend, metricValue(.sales, row), ratio(row.contribution, dayCount(for: row.week))]
         }
         let ratios = series.map { row in roiMetrics.map { metricValue($0, row) } }
         let amountValues = amounts.flatMap { $0.compactMap { $0 } }
-        let amountStep = axisStep(max((amountValues.max() ?? 0) - min(amountValues.min() ?? 0, 0), 1))
-        let bottom = min(floor((amountValues.min() ?? 0) / amountStep), 0) * amountStep
-        let top = max(ceil((amountValues.max() ?? 0) / amountStep), 1) * amountStep
+        let minimumAmount = min(amountValues.min() ?? 0, 0)
+        let maximumAmount = max(amountValues.max() ?? 0, 0)
+        let amountSpan = max(maximumAmount - minimumAmount, 1)
+        let amountStep = axisStep(amountSpan)
+        let top = max(ceil(maximumAmount / amountStep), 1) * amountStep
+        // Round the negative limit on a finer scale so a large positive peak
+        // does not leave an entire major interval below the lowest bar.
+        let lowerStep = axisStep(amountSpan / 10)
+        let amountBottom = floor(minimumAmount / lowerStep) * lowerStep
         let roiValues = ratios.flatMap { $0.compactMap { $0 } }
-        let roiBottom = min(roiValues.min() ?? 0, 0)
-        let roiStep = axisStep(max((roiValues.max() ?? 0) - roiBottom, 1))
-        let roiMin = floor(roiBottom / roiStep) * roiStep
-        let roiMax = max(ceil((roiValues.max() ?? 0) / roiStep), 1) * roiStep
-        let ticks = (0...4).map { bottom + (top - bottom) * Double($0) / 4 }
+        let minimumROI = min(roiValues.min() ?? 0, 0)
+        let maximumROI = max(roiValues.max() ?? 0, 0)
+        let roiStep = axisStep(max(maximumROI - minimumROI, 1))
+        let roundedMaximumROI = max(ceil(maximumROI / roiStep), 1) * roiStep
+
+        // Scale ROI around zero so both axes share the bars' baseline.
+        let positiveScale = top / roundedMaximumROI
+        let roiScale = minimumROI < 0 && amountBottom < 0
+            ? min(positiveScale, amountBottom / minimumROI)
+            : positiveScale
+        let bottom = amountBottom == 0 && minimumROI < 0
+            ? floor(minimumROI * roiScale / lowerStep) * lowerStep
+            : amountBottom
+        let tickStep = (top - bottom) / 4
+        let ticks = ((0...4).map { bottom + tickStep * Double($0) }
+            .filter { abs($0) >= tickStep * 0.45 } + [0.0]).sorted()
         let names = amountNames + roiMetrics.map(\.rawValue)
-        let colors: [Color] = [.accentColor, .orange, .yellow, .green, .purple]
-        let roiScale = (top - bottom) / (roiMax - roiMin)
+        // Muted fills keep the amount series quiet; ROI lines carry the contrast.
+        let colors: [Color] = [
+            Color(red: 0.43, green: 0.52, blue: 0.64),
+            Color(red: 0.56, green: 0.70, blue: 0.86),
+            Color(red: 0.76, green: 0.68, blue: 0.52),
+            Color(red: 0.35, green: 0.69, blue: 0.66),
+            Color(red: 0.66, green: 0.60, blue: 0.78)
+        ]
 
-
-        return VStack(spacing: 4) {
-            HStack {
-                Text("日均金额（美元）")
-                Spacer()
-                ForEach(names.indices, id: \.self) { index in
-                    Label(names[index], systemImage: index < amountNames.count ? "square.fill" : "line.diagonal")
-                        .foregroundStyle(colors[index])
+        return VStack(spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text("周趋势").font(.headline).fixedSize()
+                    Spacer()
+                    trendLegend(names: names, colors: colors, barCount: amountNames.count)
                 }
-                Text("ROI（倍）")
-            }.font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("周趋势").font(.headline)
+                    ScrollView(.horizontal) {
+                        trendLegend(names: names, colors: colors, barCount: amountNames.count)
+                    }.scrollIndicators(.hidden)
+                }
+            }
+            .accessibilityAddTraits(.isHeader)
 
             Chart {
-                if let index = series.firstIndex(where: { $0.week == hoveredTrendWeek }) {
-                    RuleMark(x: .value("统计周", Double(index)))
-                        .foregroundStyle(Color.secondary.opacity(0.5))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                        .accessibilityHidden(true)
-                }
                 ForEach(series.indices, id: \.self) { index in
                     let week = series[index].week
                     ForEach(amountNames.indices, id: \.self) { column in
@@ -335,22 +593,29 @@ struct CategoryWeeklyView: View {
                             RectangleMark(xStart: .value("起点", start), xEnd: .value("终点", end),
                                           yStart: .value(name, 0.0), yEnd: .value(name, value))
                                 .foregroundStyle(by: .value("指标", name))
-                                .accessibilityLabel("\(week) 日均\(name)")
+                                .cornerRadius(4)
+                                .accessibilityLabel("\(week) \(name)")
                         }
                     }
+                }
+                ForEach(series.indices, id: \.self) { index in
+                    let week = series[index].week
                     ForEach(roiMetrics.indices, id: \.self) { column in
                         if let value = ratios[index][column] {
                             let metric = roiMetrics[column]
-                            let y = bottom + (value - roiMin) * roiScale
+                            let y = value * roiScale
                             let segment = ratios[..<index].filter { $0[column] == nil }.count
                             LineMark(x: .value("统计周", Double(index)), y: .value("绘图高度", y),
                                      series: .value("连续数据", "\(column)-\(segment)"))
                                 .foregroundStyle(by: .value("指标", metric.rawValue))
+                                .zIndex(1)
                                 .interpolationMethod(.monotone)
-                                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round,
+                                                       dash: column == 0 ? [] : [6, 4]))
                                 .accessibilityHidden(true)
                             PointMark(x: .value("统计周", Double(index)), y: .value("绘图高度", y))
                                 .foregroundStyle(by: .value("指标", metric.rawValue))
+                                .zIndex(2)
                                 .accessibilityLabel("\(week) \(metric.rawValue)")
                                 .accessibilityValue(formatted(value, for: metric))
                         }
@@ -361,14 +626,12 @@ struct CategoryWeeklyView: View {
             .chartYScale(domain: bottom...top)
             .chartForegroundStyleScale(domain: names, range: colors)
             .chartLegend(.hidden)
-            .chartXAxis {
-                AxisMarks(values: series.indices.map(Double.init)) { tick in
-                    AxisValueLabel { Text(trendWeekLabel(series[tick.index].week)) }
-                }
-            }
+            .chartXAxis(.hidden)
             .chartYAxis {
                 AxisMarks(position: .leading, values: ticks) { tick in
-                    AxisGridLine()
+                    let isZero = tick.as(Double.self) == 0
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: isZero ? 1 : 0.5))
+                        .foregroundStyle(Color.secondary.opacity(isZero ? 0.45 : 0.28))
                     AxisValueLabel {
                         if let value = tick.as(Double.self) { Text(trendCurrency(value, digits: 0)) }
                     }
@@ -376,50 +639,42 @@ struct CategoryWeeklyView: View {
                 AxisMarks(position: .trailing, values: ticks) { tick in
                     AxisValueLabel {
                         if let value = tick.as(Double.self) {
-                            Text(amount(roiMin + (value - bottom) / roiScale))
+                            Text(amount(value / roiScale))
                         }
                     }
                 }
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.82), value: trendCategory)
             .chartOverlay { proxy in
-                GeometryReader { geometry in
-                    Color.clear.contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case let .active(location):
-                                guard let plotFrame = proxy.plotFrame,
-                                      geometry[plotFrame].contains(location),
-                                      let slot = proxy.value(atX: location.x - geometry[plotFrame].minX, as: Double.self) else {
-                                    clearTrendHover()
-                                    return
+                ZStack {
+                    GeometryReader { geometry in
+                        if let anchor = proxy.plotFrame {
+                            let plot = geometry[anchor]
+                            ForEach(series.indices, id: \.self) { index in
+                                if let x = proxy.position(forX: Double(index)) {
+                                    Text(trendWeekLabel(series[index].week))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize()
+                                        .position(x: plot.minX + x, y: plot.maxY + 10)
                                 }
-                                let index = min(max(Int(slot.rounded()), 0), series.count - 1)
-                                let week = series[index].week
-                                hoveredTrendWeek = week
-                                let current = amounts[index] + ratios[index]
-                                let previous = index > 0 ? amounts[index - 1] + ratios[index - 1] : []
-                                TrendHoverPanelController.shared.show(
-                                    id: "category-\(accountID)-\(trendCategory.joined(separator: "/"))-\(week)",
-                                    at: NSEvent.mouseLocation,
-                                    content: AnyView(trendDetails(week: week, names: names, colors: colors,
-                                                                  values: current, previous: previous))
-                                )
-                            case .ended:
-                                clearTrendHover()
                             }
                         }
+                    }
+                    .allowsHitTesting(false)
+                    CategoryTrendHoverOverlay(proxy: proxy, weeks: series.map(\.week),
+                                              panelID: "category-\(accountID)-\(trendCategory.joined(separator: "/"))",
+                                              values: zip(amounts, ratios).map { $0 + $1 }) { index in
+                        let current = amounts[index] + ratios[index]
+                        let previous = index > 0 ? amounts[index - 1] + ratios[index - 1] : []
+                        return trendDetails(week: series[index].week, names: names, colors: colors,
+                                            values: current, previous: previous)
+                    }
                 }
             }
-            .frame(height: 280)
-            .onChange(of: trendCategory) { clearTrendHover() }
-            .onDisappear { clearTrendHover() }
+            .frame(height: 260)
+            .padding(.bottom, 20)
         }
-    }
-
-    private func clearTrendHover() {
-        guard hoveredTrendWeek != nil else { return }
-        hoveredTrendWeek = nil
-        TrendHoverPanelController.shared.hide()
     }
 
     private func trendWeekLabel(_ week: String) -> String {
@@ -430,10 +685,24 @@ struct CategoryWeeklyView: View {
         value.formatted(.currency(code: "USD").precision(.fractionLength(digits)))
     }
 
+    private func trendLegend(names: [String], colors: [Color], barCount: Int) -> some View {
+        HStack(spacing: 10) {
+            ForEach(names.indices, id: \.self) { index in
+                HStack(spacing: 4) {
+                    Image(systemName: index < barCount ? "square.fill" : (index == barCount ? "minus" : "ellipsis"))
+                        .foregroundStyle(colors[index])
+                        .accessibilityHidden(true)
+                    Text(names[index]).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .font(.caption)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
     private func trendDetails(week: String, names: [String], colors: [Color],
                               values: [Double?], previous: [Double?]) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12)
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(trendWeekLabel(week)).font(.headline)
                 Spacer()
@@ -468,11 +737,11 @@ struct CategoryWeeklyView: View {
             .font(.subheadline)
         }
         .monospacedDigit()
+        .frame(minWidth: 226)
         .padding(12)
-        .frame(minWidth: 250)
         .fixedSize()
-        .background(Color(nsColor: .windowBackgroundColor), in: shape)
-        .overlay { shape.strokeBorder(.quaternary, lineWidth: 1) }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding(8)
     }
 
     private func axisStep(_ span: Double) -> Double {
@@ -516,33 +785,162 @@ struct CategoryWeeklyView: View {
         let priorWeek = previousWeek()
         let previous = Dictionary(rows.filter { $0.week == priorWeek }.map { ([$0.parent, $0.child], $0) }, uniquingKeysWith: { first, _ in first })
         let total = current.first { $0.parent == "Total" && $0.child == "Total" }
-        return Table(data) {
-            TableColumn("类目") { row in
-                Button(child ? row.child : row.parent) {
-                    if !child { parent = row.parent }
-                    trendCategory = [row.parent, row.child]
-                }.buttonStyle(.link).help(child ? row.parent : "查看三级类目和周趋势")
-            }.width(min: 150, ideal: 200)
-            TableColumnForEach(CategoryMetric.allCases) { metric in
-                TableColumn(metric.rawValue) { row in
-                    let value = metricValue(metric, row)
-                    let prior = previous[[row.parent, row.child]].flatMap { metricValue(metric, $0) }
-                    VStack(alignment: .trailing) {
-                        Text(formatted(value, for: metric))
-                        Text(change(value, prior)).font(.caption).foregroundStyle(.secondary)
-                            .accessibilityLabel("周环比 \(change(value, prior))")
-                    }.frame(maxWidth: .infinity, alignment: .trailing)
-                }.width(min: 70, ideal: 90)
+        let priorTotal = previous[["Total", "Total"]]
+        let offset = child ? $childTableOffset : $parentTableOffset
+        let contributions = data.map {
+            roiContribution($0, prior: previous[[$0.parent, $0.child]], total: total, priorTotal: priorTotal)
+        }
+        let magnitude = contributions.compactMap { $0 }.map(abs).max() ?? 0
+        return Section {
+            if data.isEmpty {
+                Text("暂无有消费的类目")
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 16)
             }
-            TableColumn("ROI 贡献") { row in
-                let prior = previous[[row.parent, row.child]]
-                let share = ratio(row.dailySpend, total?.dailySpend)
-                let priorShare = ratio(prior?.dailySpend, previous[["Total", "Total"]]?.dailySpend)
-                if let share, let priorShare, let roi = row.roi, let priorROI = prior?.roi {
-                    Text(String(format: "%+.4f", (roi - priorROI) * share + priorROI * (share - priorShare)))
-                } else { Text("—") }
-            }.width(min: 72, ideal: 90)
-        }.monospacedDigit()
+            ScrollView(.horizontal) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(data.enumerated()), id: \.element.id) { index, row in
+                        let prior = previous[[row.parent, row.child]]
+                        let name = child ? row.child : row.parent
+                        let stripe = index.isMultiple(of: 2) ? Color.clear : Color.primary.opacity(0.045)
+                        HStack(spacing: Self.columnSpacing) {
+                            Text(name)
+                                .frame(width: categoryWidth, alignment: .leading)
+                                .hidden()
+
+                            ForEach(CategoryMetric.allCases) { metric in
+                                let value = metricValue(metric, row)
+                                let previousValue = prior.flatMap { metricValue(metric, $0) }
+                                let delta = change(value, previousValue)
+                                VStack(alignment: .trailing) {
+                                    Text(formatted(value, for: metric))
+                                    Text(delta).font(.caption).foregroundStyle(.secondary)
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("\(metric.rawValue) \(formatted(value, for: metric))，周环比 \(delta)")
+                                .frame(width: metricWidth, alignment: .trailing)
+                            }
+
+                            contributionCell(contributions[index], magnitude: magnitude)
+                                .frame(width: metricWidth, alignment: .trailing)
+                        }
+                        .padding(.horizontal, Self.cellInset)
+                        .padding(.vertical, 8)
+                        .background(stripe)
+                        .overlay(alignment: .leading) {
+                            Button(name) { selectCategory(row) }
+                            .buttonStyle(.link)
+                            .help(child ? row.parent : "查看三级类目和周趋势")
+                            .multilineTextAlignment(.leading)
+                            .frame(width: categoryWidth, alignment: .leading)
+                            .padding(.leading, Self.cellInset)
+                            .padding(.trailing, Self.columnSpacing)
+                            .frame(maxHeight: .infinity)
+                            .background {
+                                if offset.wrappedValue > 0 {
+                                    Rectangle().fill(stripe)
+                                        .background(frozenTableMaterial)
+                                }
+                            }
+                            .offset(x: offset.wrappedValue)
+                        }
+                    }
+                }
+                .monospacedDigit()
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    max(0, -geometry.frame(in: .named(child)).minX)
+                } action: { offset.wrappedValue = $0 }
+            }
+            .coordinateSpace(name: child)
+            .onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .named("categoryReportContent"))
+            } action: { frame in
+                if child { childTableFrame = frame }
+                else { parentTableFrame = frame }
+            }
+        } header: {
+            if #available(macOS 26, *) {
+                reportTableHeader(offset: offset.wrappedValue)
+                    .opacity(dockedTable == child ? 0 : 1)
+                    .accessibilityHidden(dockedTable == child)
+                    .onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.frame(in: .named("categoryReportContent")).minY
+                    } action: { top in
+                        if child { childHeaderTop = top }
+                        else { parentHeaderTop = top }
+                    }
+            } else {
+                reportTableHeader(offset: offset.wrappedValue)
+                    .background(Color(nsColor: .windowBackgroundColor))
+            }
+        }
+    }
+
+    private var frozenTableMaterial: AnyShapeStyle {
+        reduceTransparency
+            ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
+            : AnyShapeStyle(.regularMaterial)
+    }
+
+    private func reportTableHeader(offset: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text("类目")
+                    .frame(width: categoryWidth, alignment: .leading)
+                    .padding(.leading, Self.cellInset)
+                    .padding(.trailing, Self.columnSpacing)
+                Color.clear
+                    .frame(height: Self.reportHeaderHeight - 1)
+                    .overlay(alignment: .leading) {
+                        HStack(spacing: Self.columnSpacing) {
+                            ForEach(CategoryMetric.allCases) { metric in
+                                Text(metric.rawValue).frame(width: metricWidth, alignment: .trailing)
+                            }
+                            Text("ROI 贡献").frame(width: metricWidth, alignment: .trailing)
+                        }
+                        .fixedSize()
+                        .offset(x: -offset)
+                    }
+                    .clipped()
+            }
+            .padding(.trailing, Self.cellInset)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            Divider()
+        }
+        .frame(height: Self.reportHeaderHeight)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func roiContribution(_ row: CategoryWeek, prior: CategoryWeek?,
+                                 total: CategoryWeek?, priorTotal: CategoryWeek?) -> Double? {
+        guard let share = ratio(row.dailySpend, total?.dailySpend),
+              let priorShare = ratio(prior?.dailySpend, priorTotal?.dailySpend),
+              let roi = row.roi, let priorROI = prior?.roi else { return nil }
+        let result = (roi - priorROI) * share + priorROI * (share - priorShare)
+        return result.isFinite ? result : nil
+    }
+
+    private func contributionCell(_ value: Double?, magnitude: Double) -> some View {
+        let label = value.map { String(format: "%+.4f", $0) } ?? "—"
+        return VStack(alignment: .trailing, spacing: 5) {
+            Text(label)
+            if let value, magnitude > 0 {
+                GeometryReader { geometry in
+                    let halfWidth = geometry.size.width / 2
+                    let width = halfWidth * abs(value) / magnitude
+                    Rectangle().fill(Color.primary.opacity(0.18))
+                        .frame(width: 1)
+                        .offset(x: halfWidth)
+                    Capsule().fill(value < 0 ? Color.orange.opacity(0.65) : Color.teal.opacity(0.75))
+                        .frame(width: width, height: 4)
+                        .offset(x: value < 0 ? halfWidth - width : halfWidth, y: 1)
+                }
+                .frame(height: 6)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("ROI 贡献 \(label)")
     }
 
     private func previousWeek() -> String? {
@@ -561,5 +959,66 @@ struct CategoryWeeklyView: View {
 
     private func amount(_ value: Double?, digits: Int = 2) -> String {
         value?.formatted(.number.precision(.fractionLength(digits))) ?? "—"
+    }
+}
+
+
+private struct CategoryTrendHoverOverlay<Detail: View>: View {
+    let proxy: ChartProxy
+    let weeks: [String]
+    let panelID: String
+    let values: [[Double?]]
+    let detail: (Int) -> Detail
+
+    @State private var hoveredIndex: Int?
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let anchor = proxy.plotFrame {
+                let plot = geometry[anchor]
+                ZStack(alignment: .topLeading) {
+                    if let hoveredIndex, let x = proxy.position(forX: Double(hoveredIndex)) {
+                        Path { path in
+                            path.move(to: CGPoint(x: plot.minX + x, y: plot.minY))
+                            path.addLine(to: CGPoint(x: plot.minX + x, y: plot.maxY))
+                        }
+                        .stroke(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+
+                    Color.clear.contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case let .active(location):
+                                guard !weeks.isEmpty, plot.contains(location),
+                                      let slot = proxy.value(atX: location.x - plot.minX, as: Double.self) else {
+                                    clearHover()
+                                    return
+                                }
+                                let index = min(max(Int(slot.rounded()), 0), weeks.count - 1)
+                                if hoveredIndex != index { hoveredIndex = index }
+                                TrendHoverPanelController.shared.show(
+                                    id: "\(panelID)-\(weeks[index])",
+                                    at: NSEvent.mouseLocation,
+                                    content: AnyView(detail(index))
+                                )
+                            case .ended:
+                                clearHover()
+                            }
+                        }
+                }
+            }
+        }
+        .onChange(of: panelID) { clearHover() }
+        .onChange(of: weeks) { clearHover() }
+        .onChange(of: values) { clearHover() }
+        .onDisappear { clearHover() }
+    }
+
+    private func clearHover() {
+        guard hoveredIndex != nil else { return }
+        hoveredIndex = nil
+        TrendHoverPanelController.shared.hide()
     }
 }

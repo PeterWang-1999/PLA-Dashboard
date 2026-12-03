@@ -340,6 +340,12 @@ final class DashboardViewModel {
     enum RefreshMode {
         case full
         case paging
+        case background
+    }
+
+    func refreshMerchantProductRows() {
+        guard visiblePage == .dashboard, dataSource == .database else { return }
+        scheduleRefresh(mode: .background)
     }
 
     @discardableResult
@@ -398,6 +404,8 @@ final class DashboardViewModel {
             isPaging = false
         case .paging:
             isPaging = true
+        case .background:
+            break
         }
         errorMessage = nil
 
@@ -474,19 +482,8 @@ final class DashboardViewModel {
             guard generation == loadGeneration else { return }
             applyFilterCatalogSnapshot(snapshot)
         } catch {
-            guard generation == loadGeneration else { return }
-            clearFilterCatalogs()
+            // Keep the last catalog and the current query on a transient read error.
         }
-    }
-
-    private func clearFilterCatalogs() {
-        categoryCatalog = .empty
-        plaCategories = []
-        customLabelCatalog = .empty
-        selectedCategoryFilter = .all
-        selectedCustomLabelFilter = .all
-        productTags = []
-        selectedProductTag = nil
     }
 
     /// 当前账户尚无 Merchant 产品数据时，用于 Toolbar 空态提示（HIG empty state）。
@@ -511,11 +508,6 @@ final class DashboardViewModel {
         plaCategories = snapshot.plaCategories
         customLabelCatalog = snapshot.customLabelCatalog
         productTags = snapshot.productTags
-        if let selectedProductTag, !productTags.contains(selectedProductTag) {
-            self.selectedProductTag = nil
-        }
-        selectedCategoryFilter = .all
-        selectedCustomLabelFilter = .all
     }
 
     var isExporting = false
@@ -571,9 +563,6 @@ final class DashboardViewModel {
     }
 
     func fetchProductDetail(productID: String) async throws -> ProductDetailModel {
-        guard accountKind == .thirdParty else {
-            throw ProductDetailError.unsupportedAccount
-        }
         guard let databaseClient,
               !reportingWeekStarts.isEmpty,
               let latestDataDay else {
@@ -582,7 +571,8 @@ final class DashboardViewModel {
         return try await databaseClient.fetchProductDetail(
             productID: productID,
             weekStarts: reportingWeekStarts,
-            latestDataDay: latestDataDay
+            latestDataDay: latestDataDay,
+            accountKind: accountKind
         )
     }
 

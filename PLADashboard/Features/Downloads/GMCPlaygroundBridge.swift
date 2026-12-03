@@ -4,7 +4,7 @@ import SafariServices
 
 enum GMCPlaygroundBridge {
     @MainActor
-    static func accessToken(onStatus: (String) -> Void) async throws -> String {
+    static func accessToken(replacing previousToken: String? = nil, onStatus: (String) -> Void) async throws -> String {
         let files = FileManager.default
         guard let group = Bundle.main.object(forInfoDictionaryKey: "GMCAppGroup") as? String,
               let container = files.containerURL(forSecurityApplicationGroupIdentifier: group) else {
@@ -15,7 +15,10 @@ enum GMCPlaygroundBridge {
         let directory = container.appendingPathComponent("GMCPlayground", isDirectory: true)
             .appendingPathComponent(id.uuidString, isDirectory: true)
         let key = Curve25519.KeyAgreement.PrivateKey()
-        let pending = Pending(publicKey: key.publicKey.rawRepresentation, expiresAt: Date().addingTimeInterval(180))
+        let waitSeconds = previousToken == nil ? 180 : 300
+        let fingerprint = previousToken.map { SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", Int($0)) }.joined() }
+        let pending = Pending(publicKey: key.publicKey.rawRepresentation, expiresAt: Date().addingTimeInterval(TimeInterval(waitSeconds)),
+                              rejectedFingerprint: fingerprint)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: directory) }
         try JSONEncoder().encode(pending).write(to: directory.appendingPathComponent("request.json"), options: .atomic)
@@ -23,7 +26,7 @@ enum GMCPlaygroundBridge {
         let responseURL = directory.appendingPathComponent("response.json")
         let statusURL = directory.appendingPathComponent("status")
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(180)
+        let deadline = clock.now + .seconds(waitSeconds)
         var nextWake = clock.now
         var lastStatus: String?
         while clock.now < deadline {
@@ -40,6 +43,9 @@ enum GMCPlaygroundBridge {
                 guard let token = String(data: clear, encoding: .utf8) else {
                     throw GMCProductSyncError.unavailable("Safari 扩展返回了无效的令牌。")
                 }
+                guard token != previousToken else {
+                    throw GMCProductSyncError.unavailable("Safari 返回的仍是已失效的令牌，请在 Playground 重新授权。")
+                }
                 return token
             }
             if let status = try? String(contentsOf: statusURL, encoding: .utf8), status != lastStatus {
@@ -53,6 +59,8 @@ enum GMCPlaygroundBridge {
                     onStatus("Safari 已连接，但未能读取 Playground。请在该页点击扩展中的「填入 PLA Dashboard」。")
                 case "no-token":
                     onStatus("已连接 Playground。请在第 2 步获取或刷新 Access token。")
+                case "refreshing":
+                    onStatus("正在通过 Playground 刷新令牌。任务会在收到新令牌后继续。")
                 case "wrong-scope":
                     onStatus("当前 Playground 授权未包含 Merchant Center 权限。请重新授权 content 范围。")
                 default: break
@@ -73,6 +81,7 @@ enum GMCPlaygroundBridge {
     private struct Pending: Encodable {
         let publicKey: Data
         let expiresAt: Date
+        let rejectedFingerprint: String?
     }
 
     private struct Response: Decodable {
