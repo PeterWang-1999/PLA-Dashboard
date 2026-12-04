@@ -193,6 +193,7 @@ struct CategoryWeeklyView: View {
     @State private var report = CategoryReportSnapshot()
     @State private var error: String?
     @State private var ads: [[String]: CategoryAdTotals] = [:]
+    @State private var settledLoadID: [String]?
     private static let reportHeaderHeight: CGFloat = 35
 
     @State private var parentTableScroll = CategoryTableScroll()
@@ -216,8 +217,42 @@ struct CategoryWeeklyView: View {
             $0.reportKind == .productDetail && $0.submittedAt == run.submittedAt && $0.origin == run.origin
         }
     }
+    private var weeklyRuns: [BIDownloadRun] {
+        store.workspace(accountID).runs.filter {
+            $0.reportKind == .channelAnalysis && $0.filters.dimensions == Set(BIDimension.allCases)
+        }
+    }
     private var run: BIDownloadRun? {
-        store.workspace(accountID).runs.filter { $0.reportKind == .channelAnalysis && $0.status == .completed && $0.filters.dimensions == Set(BIDimension.allCases) }.max { $0.submittedAt < $1.submittedAt }
+        weeklyRuns.filter { $0.status == .completed }.max { $0.submittedAt < $1.submittedAt }
+    }
+    private var latestRun: BIDownloadRun? {
+        weeklyRuns.max { $0.submittedAt < $1.submittedAt }
+    }
+    private var loadID: [String] {
+        [run?.id.uuidString ?? ""] + adRuns.map { $0.id.uuidString + $0.status.rawValue }
+    }
+    private var downloadStatus: String? {
+        switch latestRun?.status {
+        case .queued: "等待下载周报"
+        case .submitting, .generating: "BI Data 正在生成周报"
+        case .downloading: "正在下载周报"
+        default: nil
+        }
+    }
+    private var progressStatus: String? {
+        if settledLoadID != loadID, downloadStatus == nil || run != nil {
+            return "正在加载类目周报"
+        }
+        return downloadStatus
+    }
+    private var statusError: String? {
+        if let error { return error }
+        switch latestRun?.status {
+        case .needsLogin: return "请在账户设置中登录 BI Data，然后重新更新周报。"
+        case .connectionFailed, .failed:
+            return latestRun?.detail ?? "周报下载失败，请重新更新周报。"
+        default: return nil
+        }
     }
     private var week: String { report.latestWeek }
     private var current: [CategoryWeek] { report.rowsByWeek[week, default: []] }
@@ -249,18 +284,17 @@ struct CategoryWeeklyView: View {
     private var reportScrollView: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16, pinnedViews: [.sectionHeaders]) {
-                if let error { Text(error).foregroundStyle(.secondary) }
-                if week.isEmpty {
-                    ContentUnavailableView("暂无类目周报", systemImage: "tablecells", description: Text("点击工具栏中的「更新周报」，从 BI Data 下载报表。"))
-                } else {
-                    reportOverview.id("categoryWeeklyTrend")
-                    tableTitle("二级类目当周数据", count: parents.count)
-                    reportTable(parents, child: false)
-                    tableTitle("三级类目当周数据", count: children.count,
-                               scope: trendCategory[0] == "Total" ? nil : trendCategory[0])
-                        .padding(.top, 12)
-                    reportTable(children, child: true)
+                if let progressStatus {
+                    reportProgress(progressStatus)
                 }
+                if let statusError { Text(statusError).foregroundStyle(.secondary) }
+                reportOverview.id("categoryWeeklyTrend")
+                tableTitle("二级类目当周数据", count: parents.count)
+                reportTable(parents, child: false)
+                tableTitle("三级类目当周数据", count: children.count,
+                           scope: trendCategory[0] == "Total" ? nil : trendCategory[0])
+                    .padding(.top, 12)
+                reportTable(children, child: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Self.pageInset)
@@ -270,14 +304,56 @@ struct CategoryWeeklyView: View {
         } action: { reportWidth = $0 }
     }
 
+    private var reportPlaceholder: some View {
+        Group {
+            if let progressStatus {
+                reportProgress(progressStatus)
+            } else if let statusError {
+                ContentUnavailableView("无法显示类目周报", systemImage: "exclamationmark.triangle",
+                                       description: Text(statusError))
+            } else if run != nil {
+                ContentUnavailableView("周报中没有数据", systemImage: "tablecells",
+                                       description: Text("可点击「更新周报」，重新获取报表。"))
+            } else {
+                ContentUnavailableView("尚未下载类目周报", systemImage: "arrow.down.document",
+                                       description: Text("点击工具栏中的「更新周报」，从 BI Data 下载报表。"))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(Self.pageInset)
+    }
+
+    private func reportProgress(_ title: String) -> some View {
+        HStack(spacing: 8) {
+            if reduceMotion {
+                Image(systemName: "hourglass")
+                    .accessibilityHidden(true)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+    }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            reportScrollView
-                .onChange(of: trendScrollRequest) {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
-                        proxy.scrollTo("categoryWeeklyTrend", anchor: .top)
-                    }
+        let requestedLoadID = loadID
+        Group {
+            if week.isEmpty {
+                reportPlaceholder
+            } else {
+                ScrollViewReader { proxy in
+                    reportScrollView
+                        .onChange(of: trendScrollRequest) {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
+                                proxy.scrollTo("categoryWeeklyTrend", anchor: .top)
+                            }
+                        }
                 }
+            }
         }
         .navigationTitle("类目周报")
         .navigationSubtitle(reportSubtitle)
@@ -295,13 +371,26 @@ struct CategoryWeeklyView: View {
                         .labelStyle(.iconOnly)
                 }
                 .help("更新周报")
+                .disabled(downloadStatus != nil)
             }
         }
-        .task(id: [run?.id.uuidString ?? ""] + adRuns.map { $0.id.uuidString + $0.status.rawValue }) {
-            if let run, let url = store.downloadURL(for: run, accountID: accountID) {
-                await load(url, details: adRuns.allSatisfy { $0.status == .completed }
-                    ? adRuns.compactMap { store.downloadURL(for: $0, accountID: accountID) } : [])
+        .task(id: requestedLoadID) {
+            guard !Task.isCancelled else { return }
+            defer {
+                if !Task.isCancelled { settledLoadID = requestedLoadID }
             }
+            guard let run else {
+                report = CategoryReportSnapshot()
+                ads = [:]
+                return
+            }
+            guard let url = store.downloadURL(for: run, accountID: accountID) else {
+                error = "找不到已下载的周报，请重新更新周报。"
+                return
+            }
+            error = nil
+            await load(url, details: adRuns.allSatisfy { $0.status == .completed }
+                ? adRuns.compactMap { store.downloadURL(for: $0, accountID: accountID) } : [])
         }
     }
 
