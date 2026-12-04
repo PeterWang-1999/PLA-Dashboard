@@ -680,6 +680,7 @@ struct CategoryWeeklyView: View {
                                 .font(.system(size: 6))
                                 .foregroundStyle(colors[index])
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         Text(values[index].map { index < 3 ? trendCurrency($0, digits: 2) : amount($0, digits: 4) } ?? "—")
                         let prior = previous.indices.contains(index) ? previous[index] : nil
                         let difference = names[index] == CategoryMetric.channelContribution.rawValue
@@ -695,9 +696,9 @@ struct CategoryWeeklyView: View {
         .monospacedDigit()
         .frame(minWidth: 226)
         .padding(12)
-        .fixedSize()
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .padding(8)
+        .fixedSize()
     }
 
     private func axisStep(_ span: Double) -> Double {
