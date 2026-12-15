@@ -37,15 +37,22 @@ struct WeeklyAdvertising {
 }
 
 actor WeeklyReportLoader {
-    func index(from url: URL) async throws -> WeeklyCountryIndex {
-        let channel: WeeklyReportArchive<[CategoryWeek]>
-        if let cached = try CategoryReportArchive.readArchive([CategoryWeek].self, for: url) {
-            channel = cached
+    func index(from url: URL, countrySummary summaryURL: URL? = nil) async throws -> WeeklyCountryIndex {
+        let channel = try await channelReport(from: url, countrySummary: false)
+        let summary = if let summaryURL {
+            try await channelReport(from: summaryURL, countrySummary: true)
         } else {
-            channel = try await CategoryReportReader().readArchive(url)
+            nil as WeeklyReportArchive<[CategoryWeek]>?
         }
         try Task.checkCancellation()
-        return try WeeklyCountryIndex(channel: channel)
+        return try WeeklyCountryIndex(channel: channel, countrySummary: summary?.byCountry ?? [:])
+    }
+
+    private func channelReport(from url: URL, countrySummary: Bool) async throws -> WeeklyReportArchive<[CategoryWeek]> {
+        if let cached = try CategoryReportArchive.readArchive([CategoryWeek].self, for: url) {
+            return cached
+        }
+        return try await CategoryReportReader(countrySummary: countrySummary).readArchive(url)
     }
 
     func advertising(from files: [URL], sheet: Int) async throws -> WeeklyAdvertising {

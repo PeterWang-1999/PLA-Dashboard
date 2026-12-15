@@ -720,7 +720,8 @@ final class BIDownloadStore {
 
     private func importScheduledReport(_ run: BIDownloadRun, from source: URL, accountID: String) async {
         do {
-            try await CategoryReportArchive.importReport(run.reportKind, from: source)
+            try await CategoryReportArchive.importReport(run.reportKind, from: source,
+                                                         countrySummary: run.summaryForRunID != nil)
         } catch {
             updateRun(run.id, accountID: accountID) {
                 $0.status = .failed

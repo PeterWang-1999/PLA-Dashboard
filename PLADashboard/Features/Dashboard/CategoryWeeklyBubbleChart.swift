@@ -26,7 +26,7 @@ struct WeeklyMetricTooltip: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(isEstimated ? "\(name)（估算）" : name).font(.headline)
+            Text(name).font(.headline)
             Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 4) {
                 GridRow {
                     Text("消费").gridColumnAlignment(.leading)
@@ -37,7 +37,7 @@ struct WeeklyMetricTooltip: View {
                 GridRow {
                     Text("销售额")
                     Text(money(row.sales))
-                    Text("BI ROI")
+                    Text(isEstimated ? "BI ROI（估算）" : "BI ROI")
                     Text(number(row.roi))
                 }
                 GridRow {
@@ -164,7 +164,7 @@ struct CategoryWeeklyBubbleChart: View {
                                 clipped: !spendAxis.bounds.contains(point.current.dailySpend)
                                     || !roiAxis.bounds.contains(point.current.roi),
                                 title: data.points.count <= 6 || isFocused(point) ? point.name : nil,
-                                accessibilityLabel: point.name + (point.isEstimated ? "，估算" : ""), accessibilityValue: metricsDescription(point),
+                                accessibilityLabel: point.name + (point.isEstimated ? "，BI ROI 为估算值" : ""), accessibilityValue: metricsDescription(point),
                                 onSelect: {
                                     clearHover()
                                     onSelect(point.id)
@@ -241,7 +241,7 @@ struct CategoryWeeklyBubbleChart: View {
                 }
                 .foregroundStyle(.secondary)
                 metricRow("日均消费", point.current.dailySpend, point.previous?.dailySpend, format: money)
-                metricRow("绩效 ROI", point.current.roi, point.previous?.roi, format: roi)
+                metricRow(point.isEstimated ? "绩效 ROI（估算）" : "绩效 ROI", point.current.roi, point.previous?.roi, format: roi)
                 metricRow("日均 BI 销售额", point.current.dailySales, point.previous?.dailySales, format: money)
             }
             .font(.caption)

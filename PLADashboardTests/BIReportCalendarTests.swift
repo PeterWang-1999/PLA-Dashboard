@@ -31,12 +31,29 @@ struct BIReportCalendarTests {
         let now = Date(timeIntervalSinceReferenceDate: 816_161_000)
         let filters = workspace.effectivePresets[0].filters.resolved(through: now)
         let scheduled = BIDownloadRun.batch(origin: .scheduled, filters: filters, createdAt: now)
-        #expect(scheduled.map(\.reportKind) == [.channelAnalysis, .productDetail, .productDetail])
+        #expect(scheduled.map(\.reportKind) == [.channelAnalysis, .productDetail, .productDetail, .channelAnalysis])
         #expect(scheduled.first?.filters.selectedCategories == categories)
         let sync = BIDownloadRun.batch(origin: .sync, filters: filters, createdAt: now)
         #expect(sync.map { $0.filters.selectedCategories?.map(\.id) ?? [] } == [["12"], ["12"], ["13"], ["13"]])
         #expect(sync.map(\.reportKind) == [.productDetail, .productSales, .productDetail, .productSales])
         #expect(sync.allSatisfy { $0.filters.productDetailThroughDay == BIReportCalendar.dayLabel(now) })
+    }
+
+    @Test(arguments: [BIDownloadRun.Origin.manual, .scheduled])
+    func weeklyCountrySummaryMatchesOnlyItsOwnBatch(origin: BIDownloadRun.Origin) throws {
+        let now = Date()
+        let filters = BIFilters().resolved(through: now)
+        let runs = BIDownloadRun.batch(origin: origin, filters: filters, createdAt: now, includeProductDetail: true)
+        let channel = try #require(runs.first)
+        var summary = try #require(runs.last)
+        #expect(summary.filters.dimensions == [.date, .country, .category2])
+        #expect(channel.completedCountrySummary(in: [summary]) == nil)
+        summary.status = .completed
+        #expect(channel.completedCountrySummary(in: [summary])?.id == summary.id)
+
+        let other = try #require(BIDownloadRun.batch(origin: origin, filters: filters,
+                                                    createdAt: now, includeProductDetail: true).first)
+        #expect(other.completedCountrySummary(in: [summary]) == nil)
     }
 
     @Test func queuedScheduledProductDetailUsesWeeklyExportEvenWithAnOldDailyCutoff() throws {

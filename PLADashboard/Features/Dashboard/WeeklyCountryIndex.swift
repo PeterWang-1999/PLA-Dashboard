@@ -9,9 +9,20 @@ struct WeeklyCountryIndex {
 
     init() {}
 
-    init(channel: WeeklyReportArchive<[CategoryWeek]>) throws {
+    init(channel: WeeklyReportArchive<[CategoryWeek]>,
+         countrySummary: [String: [CategoryWeek]] = [:]) throws {
         global = CategoryReportSnapshot(channel.all)
-        for (code, records) in channel.byCountry where !records.isEmpty {
+        for code in Set(channel.byCountry.keys).union(countrySummary.keys) {
+            let base = channel.byCountry[code, default: []]
+            var summaryByPath: [[String]: CategoryWeek] = [:]
+            for row in countrySummary[code, default: []]
+            where row.parent != "Total" && row.child == "Total" && global.rowsByWeek[row.week] != nil {
+                guard summaryByPath.updateValue(row, forKey: row.id) == nil else {
+                    throw ImportPipelineError.invalidSyncData("国家二级类目小计出现重复记录。")
+                }
+            }
+            let records = base.filter { summaryByPath[$0.id] == nil } + summaryByPath.values
+            guard !records.isEmpty else { continue }
             let rows = records.map { row in
                 guard row.dailySpend == nil, let cost = row.spend, let days = global.daysByWeek[row.week] else {
                     return row

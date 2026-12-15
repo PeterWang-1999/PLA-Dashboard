@@ -21,6 +21,12 @@ private func weeklyCountryCode(_ raw: String) -> String? {
 }
 
 actor CategoryReportReader {
+    private let countrySummary: Bool
+
+    init(countrySummary: Bool = false) {
+        self.countrySummary = countrySummary
+    }
+
     private var byCountry: [String: [CategoryWeek]] = [:]
     private var leaves: [[String]: [CategoryWeek]] = [:]
     private var headers: [String] = []
@@ -28,8 +34,10 @@ actor CategoryReportReader {
 
     private func header(_ fields: [String]) throws {
         headers = fields.map { ImportTextEncoding.normalizeHeaderField($0).lowercased() }
-        guard ["日期","国家","二级品类","三级品类","cost","bi_roi","sales_total","orders_total"].allSatisfy(headers.contains) else {
-            throw ImportPipelineError.invalidSyncData("需要包含日期、国家、二级品类和三级品类的渠道投放分析报表。")
+        let required = ["日期", "国家", "二级品类", "cost", "bi_roi", "sales_total", "orders_total"]
+        guard required.allSatisfy(headers.contains), headers.contains("三级品类") != countrySummary else {
+            let dimensions = countrySummary ? "日期、国家和二级品类" : "日期、国家、二级品类和三级品类"
+            throw ImportPipelineError.invalidSyncData("需要包含\(dimensions)的渠道投放分析报表。")
         }
     }
 
@@ -46,7 +54,7 @@ actor CategoryReportReader {
         let week = value("日期").replacingOccurrences(of: "-W", with: "")
         guard week.count == 6, Int(week) != nil else { return }
         let channelContribution = number("渠道边贡")
-        let row = CategoryWeek(week: week, parent: value("二级品类"), child: value("三级品类"), spend: number("cost"), dailySpend: number("日均cost"), roi: number("bi_roi"), sales: number("sales_total"), orders: number("orders_total"), contribution: channelContribution)
+        let row = CategoryWeek(week: week, parent: value("二级品类"), child: countrySummary ? "Total" : value("三级品类"), spend: number("cost"), dailySpend: number("日均cost"), roi: number("bi_roi"), sales: number("sales_total"), orders: number("orders_total"), contribution: channelContribution)
         let country = value("国家")
         if let code = weeklyCountryCode(country), !row.parent.isEmpty, !row.child.isEmpty,
            row.parent != "Total" || row.child == "Total" {
@@ -85,6 +93,12 @@ actor CategoryReportReader {
                 case .row(_, let fields): self.append(fields)
                 }
             }
+        }
+        if countrySummary {
+            guard byCountry.values.contains(where: { $0.contains { $0.parent != "Total" } }) else {
+                throw ImportPipelineError.invalidSyncData("报表缺少国家与二级类目小计。")
+            }
+            return WeeklyReportArchive(all: [], byCountry: byCountry.mapValues { $0.filter { $0.parent != "Total" } })
         }
         let totals = rows.filter { $0.parent == "Total" && $0.child != "Total" }
         rows.removeAll { $0.parent == "Total" && $0.child != "Total" }
@@ -206,11 +220,11 @@ enum CategoryReportArchive {
         source.deletingPathExtension().appendingPathExtension("imported.json")
     }
 
-    static func importReport(_ report: BIReport, from source: URL) async throws {
+    static func importReport(_ report: BIReport, from source: URL, countrySummary: Bool = false) async throws {
         let data: Data
         switch report {
         case .channelAnalysis:
-            data = try JSONEncoder().encode(await CategoryReportReader().readArchive(source))
+            data = try JSONEncoder().encode(await CategoryReportReader(countrySummary: countrySummary).readArchive(source))
         case .productDetail:
             data = try JSONEncoder().encode(await CategoryAdReader().readArchive(source, sheet: 1))
         case .productSales:
@@ -287,6 +301,7 @@ struct CategoryWeeklyView: View {
     @State private var error: String?
     @State private var advertising = WeeklyAdvertising()
     @State private var loadedChannelID: UUID?
+    @State private var loadedCountrySummaryID: UUID?
     @State private var settledLoadID: [String]?
     private static let reportHeaderHeight: CGFloat = 35
 
@@ -323,8 +338,11 @@ struct CategoryWeeklyView: View {
     private var latestRun: BIDownloadRun? {
         weeklyRuns.max { $0.submittedAt < $1.submittedAt }
     }
+    private var countrySummaryRun: BIDownloadRun? {
+        run?.completedCountrySummary(in: store.workspace(accountID).runs)
+    }
     private var loadID: [String] {
-        [run?.id.uuidString ?? ""] + adRuns.map { $0.id.uuidString }
+        [run?.id.uuidString ?? "", countrySummaryRun?.id.uuidString ?? ""] + adRuns.map { $0.id.uuidString }
     }
     private var downloadStatus: String? {
         switch latestRun?.status {
@@ -486,6 +504,7 @@ struct CategoryWeeklyView: View {
             }
             guard let run else {
                 loadedChannelID = nil
+                loadedCountrySummaryID = nil
                 index = WeeklyCountryIndex()
                 advertising = WeeklyAdvertising()
                 selection = WeeklySelection()
@@ -498,7 +517,10 @@ struct CategoryWeeklyView: View {
             error = nil
             let batch = adRuns
             let files = batch.compactMap { store.downloadURL(for: $0, accountID: accountID) }
-            await load(url, channelID: run.id, details: batch.count == files.count ? files : [])
+            let summary = countrySummaryRun
+            let summaryURL = summary.flatMap { store.downloadURL(for: $0, accountID: accountID) }
+            await load(url, channelID: run.id, summary: summary, summaryURL: summaryURL,
+                       details: batch.count == files.count ? files : [])
         }
     }
 
@@ -535,7 +557,8 @@ struct CategoryWeeklyView: View {
         error = queued ? nil : "请先在账户设置中配置 BI Data。"
     }
 
-    private func load(_ url: URL, channelID: UUID, details: [URL]) async {
+    private func load(_ url: URL, channelID: UUID, summary: BIDownloadRun?, summaryURL: URL?,
+                      details: [URL]) async {
         let loader = WeeklyReportLoader()
         if loadedChannelID != channelID {
             do {
@@ -545,6 +568,8 @@ struct CategoryWeeklyView: View {
                 selection.reconcile(with: updated)
                 index = updated
                 loadedChannelID = channelID
+                loadedCountrySummaryID = nil
+                advertising = WeeklyAdvertising()
                 if previous != selection { error = "报表已更新，失效的筛选条件已清除。" }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
@@ -552,7 +577,18 @@ struct CategoryWeeklyView: View {
             }
         }
 
-        advertising = WeeklyAdvertising()
+        if let summary, let summaryURL, loadedCountrySummaryID != summary.id {
+            do {
+                let updated = try await loader.index(from: url, countrySummary: summaryURL)
+                try Task.checkCancellation()
+                index = updated
+                loadedCountrySummaryID = summary.id
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = "国家二级类目小计读取失败，仍显示现有周报。\(error.localizedDescription)"
+            }
+        }
+        guard !Task.isCancelled else { return }
         let workbook = url.pathExtension.lowercased() == "xlsx"
         guard workbook || !details.isEmpty else { return }
         do {

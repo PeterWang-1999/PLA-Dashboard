@@ -202,6 +202,19 @@ struct BIDownloadRun: Codable, Identifiable {
     var status: Status = .queued
     var detail: String?
     private var report: BIReport?
+    private(set) var summaryForRunID: UUID?
+
+    static let countrySummaryDimensions: Set<BIDimension> = [.date, .country, .category2]
+
+    func completedCountrySummary(in runs: [Self]) -> Self? {
+        var summaryFilters = filters
+        summaryFilters.dimensions = Self.countrySummaryDimensions
+        return runs.first {
+            $0.summaryForRunID == id && $0.reportKind == .channelAnalysis &&
+            $0.origin == origin && $0.submittedAt == submittedAt &&
+            $0.filters == summaryFilters && $0.status == .completed
+        }
+    }
     var reportKind: BIReport { report ?? .channelAnalysis }
     var remoteTaskName: String { "\(reportKind.rawValue)__PLA_\(id.uuidString)" }
 
@@ -230,7 +243,12 @@ struct BIDownloadRun: Codable, Identifiable {
                 [product, BIDownloadRun(origin: origin, filters: product.filters, submittedAt: createdAt, report: .productSales)]
             }
         }
-        return [channel] + products
+        guard filters.dimensions == Set(BIDimension.allCases) else { return [channel] + products }
+        var summaryFilters = filters
+        summaryFilters.dimensions = countrySummaryDimensions
+        let summary = BIDownloadRun(origin: origin, filters: summaryFilters, submittedAt: createdAt,
+                                    report: .channelAnalysis, summaryForRunID: channel.id)
+        return [channel] + products + [summary]
     }
 }
 
