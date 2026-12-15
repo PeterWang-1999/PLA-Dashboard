@@ -455,8 +455,17 @@ struct CategoryWeeklyView: View {
         .navigationSubtitle(reportSubtitle)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                CategoryToolbarMenu(groups: reportCategoryGroups, selection: reportCategorySelection)
+                CategoryToolbarMenu(groups: reportCategoryGroups, showsClearButton: false,
+                                    selection: reportCategorySelection)
                     .disabled(week.isEmpty)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                countryFilterMenu
+                    .disabled(week.isEmpty || index.countryCodes.isEmpty)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                reportWeekMenu
+                    .disabled(weeks.isEmpty)
             }
             if #available(macOS 26, *) {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -561,13 +570,6 @@ struct CategoryWeeklyView: View {
         let priorWeek = previousWeek()
         let prior = priorWeek.flatMap { report.rowsByWeek[$0] }?.first { [$0.parent, $0.child] == trendCategory }
         return VStack(alignment: .leading, spacing: 16) {
-            ViewThatFits(in: .horizontal) {
-                HStack { filterControls.fixedSize(); Spacer(); bubbleWeekPicker(weeks: weeks, selection: week) }
-                VStack(alignment: .leading) {
-                    filterControls
-                    bubbleWeekPicker(weeks: weeks, selection: week)
-                }
-            }
             if selected == nil {
                 Text("该组合本周无数据").foregroundStyle(.secondary)
             }
@@ -606,32 +608,30 @@ struct CategoryWeeklyView: View {
                                       customBaseline: validBaseline, style: WeeklyCountryStyle(storedValue: countryStyle))
                 }
             }
-            if !index.countryCodes.isEmpty {
-                WeeklyCountryDetails(index: index, week: week, selection: $selection)
-            }
         }
         .padding(.bottom, 8)
     }
 
-    private var filterControls: some View {
-        HStack {
-            if !index.countryCodes.isEmpty {
-                Picker("国家", selection: $selection.countryCode) {
-                    Text("全部国家").tag(String?.none)
-                    ForEach(Array(Set(index.countries(forWeek: week) + [selection.countryCode].compactMap { $0 })).sorted(), id: \.self) { code in
-                        Text(WeeklyCountryCard.name(for: code)).tag(Optional(code))
-                    }
-                }.fixedSize()
+    private var countryFilterMenu: some View {
+        let selectedCode = selection.countryCode
+        let countries = index.countries(forWeek: week)
+        // A market selected in an earlier week remains visible even if this week has no rows.
+        let options = Set(countries + [selectedCode].compactMap { $0 }).sorted()
+        let title = selectedCode.map(WeeklyCountryCard.name(for:)) ?? "全部国家"
+        return Menu {
+            Picker("国家", selection: $selection.countryCode) {
+                Text("全部国家").tag(String?.none)
+                ForEach(options, id: \.self) { code in
+                    Text(WeeklyCountryCard.name(for: code)).tag(Optional(code))
+                }
             }
-            if trendCategory[0] != "Total" {
-                Button("清除类目") { trendCategory = ["Total", "Total"] }
-            }
-            Button("清除全部") {
-                trendCategory = ["Total", "Total"]
-                selection.countryCode = nil
-            }
-            .disabled(selection.countryCode == nil && trendCategory[0] == "Total")
+            .pickerStyle(.inline)
+        } label: {
+            DashboardToolbarFilterLabel(title: title, usesPrimaryStyle: selectedCode != nil)
         }
+        .weeklyToolbarMenuStyle()
+        .accessibilityLabel("国家筛选")
+        .accessibilityValue(title)
     }
 
     private func reportCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -672,22 +672,25 @@ struct CategoryWeeklyView: View {
         Text("日均消费与绩效 ROI").font(.headline).accessibilityAddTraits(.isHeader)
     }
 
-    private func bubbleWeekPicker(weeks: [String], selection: String) -> some View {
-        Picker("报表周", selection: Binding(
-            get: { selection },
-            set: { self.selection.week = $0 }
-        )) {
-            ForEach(weeks, id: \.self) { item in
-                Text(weeks.first?.prefix(4) == weeks.last?.prefix(4)
-                     ? "W\(item.suffix(2))" : trendWeekLabel(item))
-                    .accessibilityLabel(trendWeekLabel(item))
-                    .tag(item)
+    private var reportWeekMenu: some View {
+        let options = weeks
+        let title = week.isEmpty ? "报表周" : trendWeekLabel(week)
+        return Menu {
+            Picker("报表周", selection: Binding(
+                get: { week },
+                set: { selection.week = $0 }
+            )) {
+                ForEach(options, id: \.self) { item in
+                    Text(trendWeekLabel(item)).tag(item)
+                }
             }
+            .pickerStyle(.inline)
+        } label: {
+            DashboardToolbarFilterLabel(title: title, usesPrimaryStyle: !week.isEmpty)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .fixedSize()
+        .weeklyToolbarMenuStyle()
+        .accessibilityLabel("报表周")
+        .accessibilityValue(week.isEmpty ? "" : title)
     }
 
     private func tableTitle(_ title: String, count: Int, scope: String? = nil) -> some View {

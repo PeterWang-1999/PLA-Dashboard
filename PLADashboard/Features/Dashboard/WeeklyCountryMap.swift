@@ -100,12 +100,9 @@ struct WeeklyCountryMap: View {
                 GeometryReader { proxy in
                     plot(world, size: proxy.size)
                 }
-                HStack {
-                    legend
-                    Spacer()
-                    controls
-                }
-                .font(.caption)
+                controls
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .font(.caption)
             }
             .onChange(of: rows) { hovered = nil }
         }
@@ -213,17 +210,78 @@ struct WeeklyCountryMap: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 4) {
-            Button("缩小", systemImage: "minus") { setZoom(zoom / 1.5) }.disabled(zoom <= 1)
-            Button("放大", systemImage: "plus") { setZoom(zoom * 1.5) }.disabled(zoom >= 14)
-            Button("复位", systemImage: "arrow.counterclockwise") { setZoom(1) }
+        HStack(spacing: 6) {
+            zoomControl
+            resetZoomButton
         }
         .labelStyle(.iconOnly)
         .controlSize(.small)
     }
 
-    private var legend: some View {
-        HStack {
+    @ViewBuilder
+    private var zoomControl: some View {
+        if #available(macOS 26, *) {
+            HStack(spacing: 0) {
+                glassZoomButton("缩小", systemImage: "minus", isEnabled: zoom > 1) {
+                    setZoom(zoom / 1.5)
+                }
+                Divider()
+                    .frame(height: 12)
+                    .accessibilityHidden(true)
+                glassZoomButton("放大", systemImage: "plus", isEnabled: zoom < 14) {
+                    setZoom(zoom * 1.5)
+                }
+            }
+            .glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            ControlGroup {
+                Button("缩小", systemImage: "minus") { setZoom(zoom / 1.5) }
+                    .disabled(zoom <= 1)
+                    .help("缩小")
+                Button("放大", systemImage: "plus") { setZoom(zoom * 1.5) }
+                    .disabled(zoom >= 14)
+                    .help("放大")
+            }
+            .controlGroupStyle(.navigation)
+        }
+    }
+
+    private func glassZoomButton(_ title: String, systemImage: String, isEnabled: Bool,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(isEnabled ? 1 : 0.3))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .accessibilityLabel(title)
+        .help(title)
+    }
+
+    @ViewBuilder
+    private var resetZoomButton: some View {
+        if #available(macOS 26, *) {
+            glassZoomButton("复位", systemImage: "arrow.counterclockwise", isEnabled: true) {
+                setZoom(1)
+            }
+            .glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            Button("复位", systemImage: "arrow.counterclockwise") { setZoom(1) }
+                .buttonBorderShape(.circle)
+                .buttonStyle(.bordered)
+                .help("复位")
+        }
+    }
+}
+
+struct WeeklyCountryMapLegend: View {
+    let baseline: Double?
+
+    var body: some View {
+        HStack(spacing: 10) {
             if let baseline {
                 let threshold = baseline.formatted(.number.precision(.fractionLength(0...4)))
                 key(.below, "< \(threshold)")
@@ -233,6 +291,8 @@ struct WeeklyCountryMap: View {
             }
             key(.missing, "缺值或无消费")
         }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 
     private func key(_ band: WeeklyMapBand, _ label: String) -> some View {

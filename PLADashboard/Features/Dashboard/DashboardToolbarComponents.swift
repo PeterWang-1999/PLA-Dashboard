@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - Toolbar filter label (align with searchable field)
 
 /// 默认选项使用 secondary；选中具体筛选项时使用 primary。
-private struct DashboardToolbarFilterLabel: View {
+struct DashboardToolbarFilterLabel: View {
     let title: String
     let usesPrimaryStyle: Bool
 
@@ -18,6 +18,17 @@ private extension View {
     /// macOS Pull-down — 官方 `Menu` + `borderedButton`。
     func dashboardToolbarPullDownMenuChrome() -> some View {
         menuStyle(.borderedButton)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func weeklyToolbarMenuStyle() -> some View {
+        if #available(macOS 26, *) {
+            self
+        } else {
+            menuStyle(.borderedButton)
+        }
     }
 }
 
@@ -116,14 +127,15 @@ struct DashboardToolbarCategoryFilter: View {
 struct CategoryToolbarMenu: View {
     let groups: [GoogleProductCategoryCatalog.Group]
     var plaCategories: [PlaCategoryNode] = []
+    var showsClearButton = true
     @Binding var selection: CategoryFilterSelection
 
     var body: some View {
         HStack(spacing: 4) {
             categoryMenu
-                .menuIndicator(selection.isFiltered ? .hidden : .visible)
+                .menuIndicator(showsClearButton && selection.isFiltered ? .hidden : .visible)
 
-            if selection.isFiltered {
+            if showsClearButton && selection.isFiltered {
                 Button {
                     selection = .all
                 } label: {
@@ -140,7 +152,16 @@ struct CategoryToolbarMenu: View {
         }
     }
 
+    @ViewBuilder
     private var categoryMenu: some View {
+        if showsClearButton {
+            menu.dashboardToolbarPullDownMenuChrome()
+        } else {
+            menu.weeklyToolbarMenuStyle()
+        }
+    }
+
+    private var menu: some View {
         Menu {
             Button(CategoryFilterSelection.defaultTitle) {
                 selection = .all
@@ -181,7 +202,6 @@ struct CategoryToolbarMenu: View {
                 usesPrimaryStyle: selection.isFiltered
             )
         }
-        .dashboardToolbarPullDownMenuChrome()
         .accessibilityLabel("类目筛选")
         .accessibilityValue(selection.menuTitle)
     }

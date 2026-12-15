@@ -59,27 +59,8 @@ final class WeeklySelectionTests: XCTestCase {
         XCTAssertEqual(selection, WeeklySelection())
     }
 
-    func testMissingChangeSortsLastInBothDirections() {
-        typealias Detail = WeeklyCountryDetailRow
-        let value = row("202650", "Skating")
-        let items = [nil, 0.2, -0.1].enumerated().map { i, change in
-            Detail(id: String(i), name: String(i), row: value, estimated: false, change: change)
-        }
-        XCTAssertEqual(items.sorted(using: Detail.Comparator(column: .change)).map(\.id), ["2", "1", "0"])
-        let descending = Detail.Comparator(column: .change, order: .reverse)
-        XCTAssertEqual(items.sorted(using: descending).map(\.id), ["1", "2", "0"])
-    }
-
     func testMissingReportWeekSplitsTrend() {
         XCTAssertEqual(WeeklySelection.trendSegments(for: ["202648", "202650", "202651"]), [0, 1, 1])
         XCTAssertEqual(WeeklySelection.trendSegments(for: ["202653", "202701"]), [0, 0])
-    }
-
-    func testSpendChange() {
-        XCTAssertEqual(WeeklyCountryDetailRow.change(30, from: 20), 0.5)
-        XCTAssertEqual(WeeklyCountryDetailRow.change(0, from: 20), -1)
-        XCTAssertNil(WeeklyCountryDetailRow.change(30, from: 0))
-        XCTAssertNil(WeeklyCountryDetailRow.change(nil, from: 20))
-        XCTAssertNil(WeeklyCountryDetailRow.change(30, from: nil))
     }
 }
