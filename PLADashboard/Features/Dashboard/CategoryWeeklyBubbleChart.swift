@@ -28,6 +28,7 @@ struct CategoryWeeklyBubbleChart: View {
         }
         .frame(height: 260)
         .animation(DashboardTrendStyle.transition(reduceMotion: reduceMotion), value: data.week)
+        .animation(DashboardTrendStyle.transition(reduceMotion: reduceMotion), value: selectedCategory)
         .onChange(of: data.week) { clearHover() }
         .onChange(of: data.points.map(\.id)) { clearHover() }
         .onChange(of: data.points.map(\.current)) { clearHover() }
@@ -105,8 +106,10 @@ struct CategoryWeeklyBubbleChart: View {
                                     else if hoveredID == point.id { clearHover() }
                                 }
                             )
+                            .opacity(hoveredID == nil || hoveredID == point.id ? 1 : 0.28)
                             .transition(.opacity)
                         }
+                        .animation(DashboardTrendStyle.transition(reduceMotion: reduceMotion), value: hoveredID)
                     }
                 }
             }
@@ -133,7 +136,7 @@ struct CategoryWeeklyBubbleChart: View {
     }
 
     private func isFocused(_ point: Point) -> Bool {
-        hoveredID == point.id || selectedCategory == point.id
+        (hoveredID ?? selectedCategory) == point.id
     }
 
     private func color(for point: Point) -> Color {
@@ -257,7 +260,8 @@ private struct AnimatedBubble: View, Animatable {
                     Circle()
                 }
             }
-            .foregroundStyle(color.opacity(focused ? 1 : 0.8))
+            .foregroundStyle(color)
+            .opacity(focused ? 1 : 0.8)
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
         }

@@ -912,7 +912,12 @@ struct CategoryWeeklyView: View {
                     ForEach(Array(data.enumerated()), id: \.element.id) { index, row in
                         let prior = previous[[row.parent, row.child]]
                         let name = child ? row.child : row.parent
-                        let stripe = index.isMultiple(of: 2) ? Color.clear : Color.primary.opacity(0.045)
+                        let isSelected = child
+                            ? trendCategory == [row.parent, row.child]
+                            : trendCategory[0] == row.parent
+                        let stripe = isSelected
+                            ? Color.accentColor.opacity(0.10)
+                            : (index.isMultiple(of: 2) ? Color.clear : Color.primary.opacity(0.045))
                         HStack(spacing: Self.columnSpacing) {
                             Text(name)
                                 .frame(width: categoryWidth, alignment: .leading)
@@ -949,6 +954,7 @@ struct CategoryWeeklyView: View {
                             CategoryTableScrollContent(scroll: scroll) { offset in
                                 Button(name) { selectCategory(row) }
                                     .buttonStyle(.link)
+                                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                                     .help(child ? row.parent : "查看三级类目和周趋势")
                                     .multilineTextAlignment(.leading)
                                     .frame(width: categoryWidth, alignment: .leading)
@@ -964,8 +970,11 @@ struct CategoryWeeklyView: View {
                                     .offset(x: offset)
                             }
                         }
+                        .transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : DashboardTrendStyle.transition(reduceMotion: false),
+                           value: trendCategory)
                 .monospacedDigit()
                 .onGeometryChange(for: CGFloat.self) { geometry in
                     max(0, -geometry.frame(in: .named(child)).minX)
