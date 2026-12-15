@@ -96,13 +96,16 @@ struct WeeklyCountryMap: View {
 
     var body: some View {
         if let world = WeeklyWorldGeometry.bundled {
-            VStack(spacing: 4) {
-                GeometryReader { proxy in
-                    plot(world, size: proxy.size)
-                }
+            GeometryReader { proxy in
+                plot(world, size: proxy.size)
+            }
+            .overlay(alignment: .bottomTrailing) {
                 controls
-                    .frame(maxWidth: .infinity, alignment: .trailing)
                     .font(.caption)
+                    .padding(6)
+                    .onHover { isHovered in
+                        if isHovered { hovered = nil }
+                    }
             }
             .onChange(of: rows) { hovered = nil }
         }
