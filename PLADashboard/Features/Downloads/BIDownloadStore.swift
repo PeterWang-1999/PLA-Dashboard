@@ -38,7 +38,9 @@ final class BIDownloadStore {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var command: Task<Void, Never>?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
-    @ObservationIgnored private var checkedAccounts: Set<String> = []
+    @ObservationIgnored private var connectionCheckDays: [String: String] = [:]
+    private(set) var checkingAccounts: Set<String> = []
+    private(set) var connectionCheckErrors: [String: String] = [:]
     @ObservationIgnored private var activeRuns: Set<UUID> = []
     @ObservationIgnored private var preparingRun: UUID?
     private var storage: URL?
@@ -90,20 +92,32 @@ final class BIDownloadStore {
             throw BIWebSession.Failure(status: .failed, message: "无法保存 BI Data 连接。")
         }
         connectedAccounts.insert(accountID)
+        connectionCheckDays[accountID] = BIReportCalendar.dayLabel(.now)
+        connectionCheckErrors[accountID] = nil
     }
 
-    func checkConnection(_ accountID: String) {
-        guard command == nil, !connectedAccounts.contains(accountID),
-              !checkedAccounts.contains(accountID),
+    func checkConnection(_ accountID: String) async {
+        let today = BIReportCalendar.dayLabel(.now)
+        guard connectionCheckDays[accountID] != today,
+              !checkingAccounts.contains(accountID),
               let portal = workspaces[accountID]?.portal,
               let account = UUID(uuidString: accountID) else { return }
-        checkedAccounts.insert(accountID)
-        launch(accountID) { [weak self] in
-            let browser = BIWebSession(portal: portal, accountID: account)
-            browser.open()
-            if (try? await browser.waitForAuthentication()) == true, let self {
-                self.connectedAccounts.insert(accountID)
-            }
+
+        checkingAccounts.insert(accountID)
+        connectionCheckErrors[accountID] = nil
+        defer { checkingAccounts.remove(accountID) }
+        let browser = BIWebSession(portal: portal, accountID: account)
+        browser.open()
+        let authenticated = (try? await browser.waitForAuthentication()) == true
+        guard !Task.isCancelled, workspaces[accountID]?.portal == portal,
+              connectionCheckDays[accountID] != today else { return }
+
+        connectionCheckDays[accountID] = today
+        if authenticated {
+            connectedAccounts.insert(accountID)
+        } else {
+            connectedAccounts.remove(accountID)
+            connectionCheckErrors[accountID] = "暂未确认登录状态"
         }
     }
 

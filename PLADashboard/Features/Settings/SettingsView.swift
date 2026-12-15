@@ -174,7 +174,7 @@ private struct AccountManagementSettings: View {
             }
         }
         .task(id: accountID) {
-            if supportsBIData { downloads.checkConnection(accountID) }
+            if supportsBIData { await downloads.checkConnection(accountID) }
         }
         .sheet(item: $biConnectionAction) { action in
             BIConnectionSheet(

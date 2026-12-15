@@ -69,9 +69,7 @@ struct DataDashboardView: View {
                     filterProgress = 1
                     return
                 }
-                let animation: Animation = reduceMotion
-                    ? .easeInOut(duration: 0.2)
-                    : .spring(response: 0.45, dampingFraction: 0.82)
+                let animation = DashboardTrendStyle.transition(reduceMotion: reduceMotion)
                 withAnimation(animation) {
                     filterProgress = 1
                 }
@@ -148,9 +146,7 @@ struct DataDashboardView: View {
                 .controlSize(.small)
                 .fixedSize()
                 .onChange(of: trendGranularity) { _, newValue in
-                    let animation: Animation = reduceMotion
-                        ? .easeInOut(duration: 0.2)
-                        : .spring(response: 0.45, dampingFraction: 0.82)
+                    let animation = DashboardTrendStyle.transition(reduceMotion: reduceMotion)
                     withAnimation(animation) {
                         trendProgress = newValue == .weekly ? 0 : 1
                     }

@@ -599,11 +599,10 @@ struct CategoryWeeklyView: View {
     }
 
     private func trendChart(_ series: [CategoryWeek]) -> some View {
-        let amountNames = [CategoryMetric.spend.rawValue, CategoryMetric.sales.rawValue,
-                           CategoryMetric.channelContribution.rawValue]
+        let amountNames = ["日均消费", "日均销售", "渠道边贡"]
         let roiMetrics: [CategoryMetric] = [.roi, .adROI]
         let amounts = series.map { row in
-            [row.dailySpend, metricValue(.sales, row), metricValue(.channelContribution, row)]
+            [row.dailySpend, metricValue(.sales, row), row.contribution]
         }
         let ratios = series.map { row in roiMetrics.map { metricValue($0, row) } }
         let amountValues = amounts.flatMap { $0.compactMap { $0 } }
@@ -670,7 +669,7 @@ struct CategoryWeeklyView: View {
                             RectangleMark(xStart: .value("起点", start), xEnd: .value("终点", end),
                                           yStart: .value(name, 0.0), yEnd: .value(name, value))
                                 .foregroundStyle(by: .value("指标", name))
-                                .cornerRadius(4)
+                                .cornerRadius(DashboardTrendStyle.barCornerRadius)
                                 .accessibilityLabel("\(week) \(name)")
                         }
                     }
@@ -721,7 +720,7 @@ struct CategoryWeeklyView: View {
                     }
                 }
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.82), value: trendCategory)
+            .animation(DashboardTrendStyle.transition(reduceMotion: reduceMotion), value: trendCategory)
             .chartOverlay { proxy in
                 ZStack {
                     GeometryReader { geometry in
@@ -807,11 +806,7 @@ struct CategoryWeeklyView: View {
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         Text(values[index].map { index < 3 ? trendCurrency($0, digits: 2) : amount($0, digits: 4) } ?? "—")
-                        let prior = previous.indices.contains(index) ? previous[index] : nil
-                        let difference = names[index] == CategoryMetric.channelContribution.rawValue
-                            ? channelContributionChange(values[index], prior)
-                            : change(values[index], prior)
-                        Text(difference)
+                        Text(change(values[index], previous.indices.contains(index) ? previous[index] : nil))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -820,10 +815,7 @@ struct CategoryWeeklyView: View {
         }
         .monospacedDigit()
         .frame(minWidth: 226)
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .padding(8)
-        .fixedSize()
+        .modifier(TrendHoverGlassSurface())
     }
 
     private func axisStep(_ span: Double) -> Double {
@@ -1027,12 +1019,6 @@ struct CategoryWeeklyView: View {
     private func change(_ value: Double?, _ previous: Double?) -> String {
         guard let value, let previous, previous != 0 else { return "—" }
         return String(format: "%+.2f%%", (value / previous - 1) * 100)
-    }
-
-    private func channelContributionChange(_ value: Double?, _ previous: Double?) -> String {
-        guard let value, let previous else { return "—" }
-        let difference = value - previous
-        return (difference > 0 ? "+" : "") + trendCurrency(difference, digits: 2)
     }
 
     private func amount(_ value: Double?, digits: Int = 2) -> String {

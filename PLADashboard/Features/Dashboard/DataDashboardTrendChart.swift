@@ -1,6 +1,14 @@
 import SwiftUI
 import AppKit
 
+enum DashboardTrendStyle {
+    static let barCornerRadius: CGFloat = 4
+
+    static func transition(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.82)
+    }
+}
+
 /// 把旧、新两组趋势按 `progress`（0 = 旧，1 = 新）逐点插值。
 /// 周/日维度周期固定，仅数值随筛选变化，因此可按元素一一对应地过渡。
 private func interpolatedTrend(
@@ -57,7 +65,6 @@ struct FilterMorphingTrendChart: View, Animatable {
 }
 
 private struct MorphingComboTrendChart: View, Animatable {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let weekly: [DataDashboardTrendPoint]
     let daily: [DataDashboardTrendPoint]
     /// 0 = 周维度，1 = 日维度。
@@ -273,11 +280,11 @@ private struct MorphingComboTrendChart: View, Animatable {
                 let cx = xPosition(point.x, plotW: plotW)
                 let costHeight = barHeight(point.cost)
                 let salesHeight = barHeight(point.sales)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: DashboardTrendStyle.barCornerRadius, style: .continuous)
                     .fill(Color.accentColor)
                     .frame(width: barWidth, height: costHeight)
                     .position(x: cx - barWidth / 2, y: plotH - costHeight / 2)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: DashboardTrendStyle.barCornerRadius, style: .continuous)
                     .fill(Color.orange)
                     .frame(width: barWidth, height: salesHeight)
                     .position(x: cx + barWidth / 2, y: plotH - salesHeight / 2)
@@ -435,20 +442,7 @@ private struct MorphingComboTrendChart: View, Animatable {
             }
             .font(.caption)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            reduceTransparency
-                ? AnyShapeStyle(Color(nsColor: .controlBackgroundColor))
-                : AnyShapeStyle(.regularMaterial),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(.separator.opacity(0.65), lineWidth: 0.5)
-        }
-        .padding(8)
-        .fixedSize()
+        .modifier(TrendHoverGlassSurface())
     }
 
     /// 环比标签：正值绿（改善）、负值红（恶化）；CPC 越低越好，故 `inverted` 反转配色。

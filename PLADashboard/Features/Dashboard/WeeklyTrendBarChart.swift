@@ -104,39 +104,44 @@ struct WeeklyTrendBarChart: View {
     }
 
     private func trendDetail(for point: WeekPoint) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(productID).font(.headline)
-            Text(weekDescription(point)).font(.caption).foregroundStyle(.secondary)
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
-                GridRow {
-                    Text("周\(style.seriesName)").foregroundStyle(.secondary)
-                    Text(formattedAmount(point.cents)).monospacedDigit()
-                }
-                GridRow {
-                    Text("日均\(style.seriesName)").foregroundStyle(.secondary)
-                    Text(formattedAverage(point)).monospacedDigit()
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(productID).font(.headline)
+                Text(weekDescription(point))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
+
+            Divider()
+
+            Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 6) {
+                GridRow {
+                    Text(point.isIncomplete ? "本周累计\(style.seriesName)" : "周\(style.seriesName)")
+                        .foregroundStyle(style.barColor)
+                        .gridColumnAlignment(.leading)
+                    Text(formattedAmount(point.cents)).font(.headline)
+                }
+                GridRow {
+                    Text("日均\(style.seriesName)")
+                    Text(formattedAverage(point))
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+            .monospacedDigit()
+
             if point.isIncomplete {
-                Label("当周数据未完整（\(point.coveredDays)/7 天）", systemImage: "clock.badge.exclamationmark")
+                Label("已统计 \(point.coveredDays)/7 天", systemImage: "clock")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(.separator.opacity(0.65), lineWidth: 0.5)
-        }
-        .padding(8)
-        .fixedSize()
+        .modifier(TrendHoverGlassSurface())
     }
 
     private func weekDescription(_ point: WeekPoint) -> String {
         guard let start = WeekCalendar.parseDay(point.weekStart),
-              let end = Calendar(identifier: .gregorian).date(byAdding: .day, value: point.coveredDays - 1, to: start) else {
+              let end = Self.compactDayFormatter.calendar.date(byAdding: .day, value: point.coveredDays - 1, to: start) else {
             return point.weekLabel
         }
         return "\(point.weekLabel) · \(compactDay(start)) 至 \(compactDay(end))"
@@ -160,9 +165,30 @@ struct WeeklyTrendBarChart: View {
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyMMdd"
+        formatter.dateFormat = "M/d"
         return formatter
     }()
+}
+
+struct TrendHoverGlassSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let card = content.padding(12).fixedSize()
+
+        Group {
+            if reduceTransparency {
+                card.background(Color(nsColor: .controlBackgroundColor), in: shape)
+            } else if #available(macOS 26, *) {
+                card.glassEffect(.regular, in: shape)
+            } else {
+                card.background(.regularMaterial, in: shape)
+            }
+        }
+        .padding(8)
+        .fixedSize()
+    }
 }
 
 /// SwiftUI 的 popover 固定带箭头；这个窄桥接仅负责承载不激活、忽略鼠标事件的跟随浮层。
@@ -190,12 +216,13 @@ final class TrendHoverPanelController {
         panel.isReleasedWhenClosed = false
     }
 
-    func show(id: String, at mouseLocation: NSPoint, content: AnyView) {
+    func show(id: String, at mouseLocation: NSPoint, content: @autoclosure () -> AnyView) {
         if contentID != id {
-            let hostingView = NSHostingView(rootView: content)
-            hostingView.frame.size = hostingView.fittingSize
+            let hostingView = NSHostingView(rootView: content())
+            let size = hostingView.fittingSize
+            hostingView.frame.size = size
             panel.contentView = hostingView
-            panel.setContentSize(hostingView.fittingSize)
+            panel.setContentSize(size)
             contentID = id
         }
 
@@ -210,8 +237,8 @@ final class TrendHoverPanelController {
                 origin.y = min(mouseLocation.y + offset.y, visibleFrame.maxY - panel.frame.height)
             }
         }
-        panel.setFrameOrigin(origin)
-        panel.orderFront(nil)
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+        if !panel.isVisible { panel.orderFront(nil) }
     }
 
     func hide() {

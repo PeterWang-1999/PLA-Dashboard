@@ -3,12 +3,14 @@ import SwiftUI
 
 struct BIDownloadsView: View {
     private enum Sheet: Identifiable {
+        case connection
         case export
         case schedule(BISchedule?)
         case detail(UUID)
 
         var id: String {
             switch self {
+            case .connection: "connection"
             case .export: "export"
             case .schedule(let task): task?.id.uuidString ?? "new-schedule"
             case .detail(let id): id.uuidString
@@ -16,6 +18,7 @@ struct BIDownloadsView: View {
         }
     }
 
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(BIDownloadStore.self) private var store
     @State private var sheet: Sheet?
 
@@ -26,14 +29,7 @@ struct BIDownloadsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if !connected {
-                BIStatusNotice(
-                    title: "登录后开始下载",
-                    detail: "请在「设置 → 账户管理」登录 BI Data。",
-                    symbol: "person.crop.circle.badge.exclamationmark",
-                    tint: .orange
-                )
-            }
+            connectionHeader
             schedules
             history
         }
@@ -59,9 +55,14 @@ struct BIDownloadsView: View {
                     .disabled(!connected)
             }
         }
-        .task(id: accountID) { store.checkConnection(accountID) }
+        .task(id: scenePhase == .active ? accountID : nil) {
+            guard scenePhase == .active else { return }
+            await store.checkConnection(accountID)
+        }
         .sheet(item: $sheet) { item in
             switch item {
+            case .connection:
+                BIConnectionSheet(accountID: accountID, portal: workspace.portal)
             case .export:
                 BIExportSheet(accountID: accountID, presets: workspace.effectivePresets)
             case .schedule(let task):
@@ -79,6 +80,27 @@ struct BIDownloadsView: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(store.errorMessage ?? "")
+        }
+    }
+
+    private var connectionHeader: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("BI Data").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text("渠道投放分析 · 投放产品明细").foregroundStyle(.secondary)
+            }
+            Spacer()
+            if store.checkingAccounts.contains(accountID) {
+                ProgressView().controlSize(.small)
+                Text("正在验证登录状态").foregroundStyle(.secondary)
+            } else if connected {
+                BIStatusLabel(title: "已登录", symbol: "checkmark.circle.fill", tint: .green)
+            } else {
+                BIStatusLabel(title: store.connectionCheckErrors[accountID] ?? "需要登录",
+                              symbol: "exclamationmark.circle", tint: .orange)
+                Button("登录 BI Data…") { sheet = .connection }
+                    .disabled(store.busyAccount != nil)
+            }
         }
     }
 

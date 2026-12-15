@@ -548,7 +548,7 @@ struct BIConnectionSheet: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("连接 BI Data").font(.headline)
-                        Text("使用公司账号登录，成功后将自动返回「账户管理」。")
+                        Text("使用公司账号登录，成功后将自动关闭此窗口。")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
