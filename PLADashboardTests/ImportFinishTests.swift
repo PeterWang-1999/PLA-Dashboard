@@ -18,7 +18,10 @@ final class ImportFinishTests: XCTestCase {
         try await finish(.merchantCenter, merchant, client, events: events)
         let after = try await client.fetchWeeklyMetrics(productIds: ["00000001"], weekStarts: ["2026-05-31"])
         XCTAssertFalse(before.isEmpty)
-        XCTAssertEqual(try JSONEncoder().encode(before), try JSONEncoder().encode(after))
+        // JSON object key order is unrelated to the stored metric values.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(before), try encoder.encode(after))
         let product = try await client.fetchProducts(ids: ["00000001"])
         XCTAssertEqual(product.first?.missingInGmc, false)
         XCTAssertEqual(product.first?.title, "Bench 0")
