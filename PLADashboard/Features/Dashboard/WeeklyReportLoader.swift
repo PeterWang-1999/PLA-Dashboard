@@ -6,6 +6,13 @@ struct WeeklyAdvertising {
     private var markets: [String: Totals] = [:]
     private var complete = true
 
+    static func readyRuns(for channel: BIDownloadRun, in runs: [BIDownloadRun]) -> [BIDownloadRun] {
+        let matches = runs.filter {
+            $0.reportKind == .productDetail && $0.submittedAt == channel.submittedAt && $0.origin == channel.origin
+        }
+        return matches.allSatisfy { $0.status == .completed } ? matches : []
+    }
+
     func totals(for countryCode: String?) -> Totals {
         guard let countryCode else { return all }
         return markets[countryCode] ?? [:]

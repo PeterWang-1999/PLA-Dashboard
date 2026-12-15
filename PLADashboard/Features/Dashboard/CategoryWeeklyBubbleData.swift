@@ -20,13 +20,18 @@ struct CategoryWeeklyBubbleData {
         }
     }
 
-    struct Point: Identifiable {
+    enum Key: Hashable {
+        case category(String, String)
+        case country(String)
+    }
+
+    struct Point: Identifiable, Equatable {
+        let id: Key
         let row: CategoryWeek
         let name: String
         let current: Metrics
         let previous: Metrics?
-
-        var id: [String] { [row.parent, row.child] }
+        let isEstimated: Bool
     }
 
     let week: String
@@ -72,37 +77,66 @@ struct CategoryWeeklyBubbleData {
         Axis(values: plottedMetrics.map(\.roi), baseline: baseline, minimumSpan: 0.2, outlierFloor: 10)
     }
 
-    init(week: String, parent: String?, rowsByWeek: [String: [CategoryWeek]], daysByWeek: [String: Double]) {
+    private struct Input {
+        let id: Key
+        let row: CategoryWeek
+        let name: String
+        let isEstimated: Bool
+    }
+
+    init(week: String, parent: String?, rowsByWeek: [String: [CategoryWeek]], daysByWeek: [String: Double],
+         isEstimated: (CategoryWeek) -> Bool = { _ in false }) {
+        let baseline = rowsByWeek[week]?.first { $0.parent == (parent ?? "Total") && $0.child == "Total" }
+        let inputs = rowsByWeek.mapValues { rows in
+            rows.compactMap { row -> Input? in
+                if let parent {
+                    guard row.parent == parent && row.child != "Total" else { return nil }
+                } else {
+                    guard row.parent != "Total" && row.child == "Total" else { return nil }
+                }
+                return Input(id: .category(row.parent, row.child), row: row,
+                             name: parent == nil ? row.parent : row.child, isEstimated: isEstimated(row))
+            }
+        }
+        self.init(week: week, inputs: inputs, daysByWeek: daysByWeek, baseline: baseline?.roi)
+    }
+
+    init(week: String, category: [String], index: WeeklyCountryIndex) {
+        let global = index.snapshot(for: nil)
+        let baseline = global.seriesByCategory[category]?.first { $0.week == week }
+        let locale = Locale(identifier: "zh_CN")
+        var inputs: [String: [Input]] = [:]
+        for code in index.countryCodes {
+            for row in index.snapshot(for: code).seriesByCategory[category] ?? [] {
+                inputs[row.week, default: []].append(Input(
+                    id: .country(code), row: row, name: locale.localizedString(forRegionCode: code) ?? code,
+                    isEstimated: index.isEstimated(row, in: code)
+                ))
+            }
+        }
+        self.init(week: week, inputs: inputs, daysByWeek: global.daysByWeek, baseline: baseline?.roi)
+    }
+
+    private init(week: String, inputs: [String: [Input]], daysByWeek: [String: Double], baseline: Double?) {
         self.week = week
+        automaticBaseline = baseline.flatMap { $0.isFinite ? $0 : nil }
         let priorWeek = WeekCalendar.previousPLAWeekKey(for: week)
         previousWeek = priorWeek
-
-        let scope = parent ?? "Total"
-        let currentRows = rowsByWeek[week, default: []]
-        func isCategoryInScope(_ row: CategoryWeek) -> Bool {
-            if let parent { return row.parent == parent && row.child != "Total" }
-            return row.parent != "Total" && row.child == "Total"
+        var prior: [Key: Metrics] = [:]
+        var current: [(Input, Metrics)] = []
+        var scope: [Metrics] = []
+        for (key, rows) in inputs {
+            for input in rows {
+                guard let metrics = Metrics(row: input.row, days: daysByWeek[key]) else { continue }
+                scope.append(metrics)
+                if key == priorWeek, prior[input.id] == nil { prior[input.id] = metrics }
+                if key == week { current.append((input, metrics)) }
+            }
         }
-        func baseline(in rows: [CategoryWeek]) -> Double? {
-            guard let roi = rows.first(where: { $0.parent == scope && $0.child == "Total" })?.roi,
-                  roi.isFinite else { return nil }
-            return roi
-        }
-        automaticBaseline = baseline(in: currentRows)
-        scopeMetrics = rowsByWeek.flatMap { key, rows in
-            rows.filter(isCategoryInScope).compactMap { Metrics(row: $0, days: daysByWeek[key]) }
-        }
-
-        let prior = priorWeek.map { key in
-            Dictionary(rowsByWeek[key, default: []].filter(isCategoryInScope).compactMap { row in
-                Metrics(row: row, days: daysByWeek[key]).map { (row.id, $0) }
-            }, uniquingKeysWith: { first, _ in first })
-        } ?? [:]
-        points = currentRows.filter(isCategoryInScope).compactMap { row in
-            guard let current = Metrics(row: row, days: daysByWeek[week]) else { return nil }
-            let previous = priorWeek.flatMap { prior[[$0, row.parent, row.child]] }
-            return Point(row: row, name: parent == nil ? row.parent : row.child,
-                         current: current, previous: previous)
+        scopeMetrics = scope
+        points = current.map { input, metrics in
+            Point(id: input.id, row: input.row, name: input.name, current: metrics,
+                  previous: prior[input.id], isEstimated: input.isEstimated)
         }
     }
 }

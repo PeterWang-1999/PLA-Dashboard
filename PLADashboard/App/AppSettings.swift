@@ -1,6 +1,18 @@
 import SwiftUI
 
+enum WeeklyCountryStyle: String {
+    case bubble, map
+
+    init(storedValue: String?) {
+        self = storedValue.flatMap(Self.init(rawValue:)) ?? .bubble
+    }
+}
+
 enum AppSettings {
+    static func categoryWeeklyCountryStyleKey(accountID: String) -> String {
+        "categoryWeekly.countryStyle.\(accountID)"
+    }
+
     static let defaultPageSizeKey = "dashboard.defaultPageSize"
     static let sidebarVisibleKey = "dashboard.sidebarVisible"
 

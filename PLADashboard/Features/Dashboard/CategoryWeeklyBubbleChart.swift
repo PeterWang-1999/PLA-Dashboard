@@ -2,6 +2,67 @@ import AppKit
 import Charts
 import SwiftUI
 
+enum WeeklyMarkStyle {
+    static let dimmedOpacity = 0.28
+
+    static func animation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : DashboardTrendStyle.transition(reduceMotion: false)
+    }
+}
+
+struct WeeklyMetricTooltip: View {
+    let name: String
+    let row: CategoryWeek
+    let isEstimated: Bool
+    var standalone = true
+
+    var body: some View {
+        if standalone {
+            content.modifier(TrendHoverGlassSurface())
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(isEstimated ? "\(name)（估算）" : name).font(.headline)
+            Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 4) {
+                GridRow {
+                    Text("消费").gridColumnAlignment(.leading)
+                    Text(money(row.spend))
+                    Text("日均消费").gridColumnAlignment(.leading)
+                    Text(money(row.dailySpend))
+                }
+                GridRow {
+                    Text("销售额")
+                    Text(money(row.sales))
+                    Text("BI ROI")
+                    Text(number(row.roi))
+                }
+                GridRow {
+                    Text("订单")
+                    Text(number(row.orders))
+                    Text("渠道边贡")
+                    Text(money(row.contribution))
+                }
+            }
+            .font(.caption)
+            .monospacedDigit()
+        }
+    }
+
+    private func money(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "—" }
+        return value.formatted(.currency(code: "USD"))
+    }
+
+    private func number(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "—" }
+        return value.formatted(.number.precision(.fractionLength(0...4)))
+    }
+}
+
 struct CategoryWeeklyBubbleChart: View {
     private typealias Point = CategoryWeeklyBubbleData.Point
     private typealias Metrics = CategoryWeeklyBubbleData.Metrics
@@ -9,11 +70,12 @@ struct CategoryWeeklyBubbleChart: View {
     let data: CategoryWeeklyBubbleData
     let baseline: Double?
     let isCustomBaseline: Bool
-    let selectedCategory: [String]
-    let onSelect: (CategoryWeek) -> Void
+    let selectedID: CategoryWeeklyBubbleData.Key?
+    var scopeID: String = ""
+    let onSelect: (CategoryWeeklyBubbleData.Key) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hoveredID: [String]?
+    @State private var hoveredID: CategoryWeeklyBubbleData.Key?
     private let colors = DashboardTrendStyle.categoryPalette
 
     var body: some View {
@@ -27,12 +89,11 @@ struct CategoryWeeklyBubbleChart: View {
             }
         }
         .frame(height: 260)
-        .animation(DashboardTrendStyle.transition(reduceMotion: reduceMotion), value: data.week)
-        .animation(DashboardTrendStyle.transition(reduceMotion: reduceMotion), value: selectedCategory)
+        .animation(WeeklyMarkStyle.animation(reduceMotion: reduceMotion), value: data.week)
+        .animation(WeeklyMarkStyle.animation(reduceMotion: reduceMotion), value: selectedID)
+        .onChange(of: scopeID) { clearHover() }
         .onChange(of: data.week) { clearHover() }
-        .onChange(of: data.points.map(\.id)) { clearHover() }
-        .onChange(of: data.points.map(\.current)) { clearHover() }
-        .onChange(of: data.points.map(\.previous)) { clearHover() }
+        .onChange(of: data.points) { clearHover() }
         .onDisappear { clearHover() }
     }
 
@@ -98,23 +159,25 @@ struct CategoryWeeklyBubbleChart: View {
                                 center: bubble.center, start: bubble.start ?? bubble.center,
                                 radius: bubble.radius, trailOpacity: bubble.start == nil ? 0 : 1,
                                 color: color(for: point), focused: isFocused(point),
+                                hovered: !reduceMotion && hoveredID == point.id,
+                                selected: selectedID == point.id,
                                 clipped: !spendAxis.bounds.contains(point.current.dailySpend)
                                     || !roiAxis.bounds.contains(point.current.roi),
                                 title: data.points.count <= 6 || isFocused(point) ? point.name : nil,
-                                accessibilityLabel: point.name, accessibilityValue: metricsDescription(point),
+                                accessibilityLabel: point.name + (point.isEstimated ? "，估算" : ""), accessibilityValue: metricsDescription(point),
                                 onSelect: {
                                     clearHover()
-                                    onSelect(point.row)
+                                    onSelect(point.id)
                                 },
                                 onHover: { inside in
                                     if inside { showHover(point) }
                                     else if hoveredID == point.id { clearHover() }
                                 }
                             )
-                            .opacity(hoveredID == nil || hoveredID == point.id ? 1 : 0.28)
+                            .opacity(hoveredID == nil || hoveredID == point.id ? 1 : WeeklyMarkStyle.dimmedOpacity)
                             .transition(.opacity)
                         }
-                        .animation(DashboardTrendStyle.transition(reduceMotion: reduceMotion), value: hoveredID)
+                        .animation(WeeklyMarkStyle.animation(reduceMotion: reduceMotion), value: hoveredID)
                     }
                 }
             }
@@ -141,11 +204,11 @@ struct CategoryWeeklyBubbleChart: View {
     }
 
     private func isFocused(_ point: Point) -> Bool {
-        (hoveredID ?? selectedCategory) == point.id
+        (hoveredID ?? selectedID) == point.id
     }
 
     private func color(for point: Point) -> Color {
-        let index = point.id.joined(separator: "/").unicodeScalars.reduce(0) {
+        let index = String(describing: point.id).unicodeScalars.reduce(0) {
             ($0 * 31 + Int($1.value)) % colors.count
         }
         return colors[index]
@@ -154,7 +217,7 @@ struct CategoryWeeklyBubbleChart: View {
     private func showHover(_ point: Point) {
         hoveredID = point.id
         TrendHoverPanelController.shared.show(
-            id: "weekly-bubble-\(data.week)-\(point.id.joined(separator: "/"))",
+            id: "weekly-bubble-\(scopeID)-\(point.row.id)-\(String(describing: point.id))",
             at: NSEvent.mouseLocation, content: AnyView(hoverPanel(point))
         )
     }
@@ -167,7 +230,7 @@ struct CategoryWeeklyBubbleChart: View {
 
     private func hoverPanel(_ point: Point) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(point.name).font(.headline)
+            WeeklyMetricTooltip(name: point.name, row: point.row, isEstimated: point.isEstimated, standalone: false)
             Divider()
             Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 5) {
                 GridRow {
@@ -232,6 +295,8 @@ private struct AnimatedBubble: View, Animatable {
     var trailOpacity: Double
     let color: Color
     let focused: Bool
+    let hovered: Bool
+    let selected: Bool
     let clipped: Bool
     let title: String?
     let accessibilityLabel: String
@@ -267,13 +332,20 @@ private struct AnimatedBubble: View, Animatable {
             }
             .foregroundStyle(color)
             .opacity(focused ? 1 : 0.8)
+            .overlay {
+                if focused {
+                    Circle().stroke(.primary, lineWidth: 1.5).padding(-2)
+                }
+            }
+            .scaleEffect(hovered ? 1.2 : 1)
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(accessibilityValue)
-        .accessibilityHint("查看类目周趋势")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint("切换周报筛选")
         .onContinuousHover { phase in
             switch phase {
             case .active: onHover(true)

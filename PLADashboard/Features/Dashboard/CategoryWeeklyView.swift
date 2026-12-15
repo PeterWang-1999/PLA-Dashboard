@@ -2,7 +2,7 @@ import AppKit
 import Charts
 import SwiftUI
 
-struct CategoryWeek: Codable, Identifiable {
+struct CategoryWeek: Codable, Identifiable, Equatable {
     let week: String
     let parent: String
     let child: String
@@ -269,18 +269,24 @@ private struct CategoryTableScrollContent<Content: View>: View {
 struct CategoryWeeklyView: View {
     let accountID: String
     @AppStorage private var customROIBaseline: Double?
-    @State private var selectedBubbleWeek: String?
+    @State private var selection = WeeklySelection()
+    @AppStorage private var countryStyle: String
 
     init(accountID: String) {
         self.accountID = accountID
+        _countryStyle = AppStorage(wrappedValue: WeeklyCountryStyle.bubble.rawValue,
+                                   AppSettings.categoryWeeklyCountryStyleKey(accountID: accountID))
         _customROIBaseline = AppStorage(AppSettings.categoryWeeklyROIBaselineKey(accountID: accountID))
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(BIDownloadStore.self) private var store
-    @State private var report = CategoryReportSnapshot()
+    @State private var index = WeeklyCountryIndex()
+    private var report: CategoryReportSnapshot { index.snapshot(for: selection.countryCode) }
+    private var global: CategoryReportSnapshot { index.snapshot(for: nil) }
     @State private var error: String?
-    @State private var ads: [[String]: CategoryAdTotals] = [:]
+    @State private var advertising = WeeklyAdvertising()
+    @State private var loadedChannelID: UUID?
     @State private var settledLoadID: [String]?
     private static let reportHeaderHeight: CGFloat = 35
 
@@ -289,7 +295,7 @@ struct CategoryWeeklyView: View {
     @State private var reportWidth: CGFloat = 0
     @State private var trendScrollRequest = 0
 
-    private static let pageInset: CGFloat = 20
+    nonisolated private static let pageInset: CGFloat = 20
     private static let columnSpacing: CGFloat = 16
     private static let cellInset: CGFloat = 12
     private var categoryWidth: CGFloat { min(320, max(200, reportWidth * 0.19)) }
@@ -297,13 +303,14 @@ struct CategoryWeeklyView: View {
         let count = CGFloat(CategoryMetric.allCases.count + 1)
         return max(96, (reportWidth - categoryWidth - 2 * Self.cellInset) / count - Self.columnSpacing)
     }
-    @State private var trendCategory = ["Total", "Total"]
+    private var trendCategory: [String] {
+        get { selection.category }
+        nonmutating set { selection.category = newValue }
+    }
 
     private var adRuns: [BIDownloadRun] {
         guard let run else { return [] }
-        return store.workspace(accountID).runs.filter {
-            $0.reportKind == .productDetail && $0.submittedAt == run.submittedAt && $0.origin == run.origin
-        }
+        return WeeklyAdvertising.readyRuns(for: run, in: store.workspace(accountID).runs)
     }
     private var weeklyRuns: [BIDownloadRun] {
         store.workspace(accountID).runs.filter {
@@ -317,7 +324,7 @@ struct CategoryWeeklyView: View {
         weeklyRuns.max { $0.submittedAt < $1.submittedAt }
     }
     private var loadID: [String] {
-        [run?.id.uuidString ?? ""] + adRuns.map { $0.id.uuidString + $0.status.rawValue }
+        [run?.id.uuidString ?? ""] + adRuns.map { $0.id.uuidString }
     }
     private var downloadStatus: String? {
         switch latestRun?.status {
@@ -342,7 +349,8 @@ struct CategoryWeeklyView: View {
         default: return nil
         }
     }
-    private var week: String { report.latestWeek }
+    private var week: String { selection.week ?? global.latestWeek }
+    private var weeks: [String] { Array(global.rowsByWeek.keys.sorted().suffix(4)) }
     private var current: [CategoryWeek] { report.rowsByWeek[week, default: []] }
     private var activeCategories: [CategoryWeek] {
         current.filter { $0.parent != "Total" && ($0.spend ?? $0.dailySpend ?? 0) != 0 }
@@ -356,7 +364,7 @@ struct CategoryWeeklyView: View {
         })
     }
     private var categoryTitle: String {
-        if trendCategory[1] != "Total" { return trendCategory[1] }
+        if trendCategory[1] != "Total" { return trendCategory.joined(separator: " › ") }
         return trendCategory[0] == "Total" ? "全部类目" : trendCategory[0]
     }
     private func ordered(_ values: [CategoryWeek]) -> [CategoryWeek] {
@@ -468,8 +476,10 @@ struct CategoryWeeklyView: View {
                 if !Task.isCancelled { settledLoadID = requestedLoadID }
             }
             guard let run else {
-                report = CategoryReportSnapshot()
-                ads = [:]
+                loadedChannelID = nil
+                index = WeeklyCountryIndex()
+                advertising = WeeklyAdvertising()
+                selection = WeeklySelection()
                 return
             }
             guard let url = store.downloadURL(for: run, accountID: accountID) else {
@@ -477,13 +487,14 @@ struct CategoryWeeklyView: View {
                 return
             }
             error = nil
-            await load(url, details: adRuns.allSatisfy { $0.status == .completed }
-                ? adRuns.compactMap { store.downloadURL(for: $0, accountID: accountID) } : [])
+            let batch = adRuns
+            let files = batch.compactMap { store.downloadURL(for: $0, accountID: accountID) }
+            await load(url, channelID: run.id, details: batch.count == files.count ? files : [])
         }
     }
 
     private var reportCategoryGroups: [GoogleProductCategoryCatalog.Group] {
-        let groups = Dictionary(grouping: activeCategories, by: \.parent)
+        let groups = Dictionary(grouping: global.rowsByWeek[week, default: []].filter { $0.parent != "Total" }, by: \.parent)
         return groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { parent in
             let children = Set(groups[parent, default: []].map(\.child).filter { $0 != "Total" })
             return .init(level2: parent, level3: children.sorted {
@@ -515,46 +526,33 @@ struct CategoryWeeklyView: View {
         error = queued ? nil : "请先在账户设置中配置 BI Data。"
     }
 
-    private func load(_ url: URL, details: [URL] = []) async {
+    private func load(_ url: URL, channelID: UUID, details: [URL]) async {
+        let loader = WeeklyReportLoader()
+        if loadedChannelID != channelID {
+            do {
+                let updated = try await loader.index(from: url)
+                try Task.checkCancellation()
+                let previous = selection
+                selection.reconcile(with: updated)
+                index = updated
+                loadedChannelID = channelID
+                if previous != selection { error = "报表已更新，失效的筛选条件已清除。" }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+                return
+            }
+        }
+
+        advertising = WeeklyAdvertising()
+        let workbook = url.pathExtension.lowercased() == "xlsx"
+        guard workbook || !details.isEmpty else { return }
         do {
-            let data: [CategoryWeek]
-            if let imported = try CategoryReportArchive.read([CategoryWeek].self, for: url) {
-                data = imported
-            } else {
-                data = try await CategoryReportReader().read(url)
-            }
+            let updated = try await loader.advertising(from: workbook ? [url] : details, sheet: workbook ? 5 : 1)
             try Task.checkCancellation()
-            var adData: [[String]: CategoryAdTotals] = [:]
-            let workbook = url.pathExtension.lowercased() == "xlsx"
-            for file in workbook ? [url] : details {
-                do {
-                    let report: [[String]: CategoryAdTotals]
-                    if let imported = try CategoryReportArchive.read([[String]: CategoryAdTotals].self, for: file) {
-                        report = imported
-                    } else {
-                        report = try await CategoryAdReader().read(file, sheet: workbook ? 5 : 1)
-                    }
-                    for (key, value) in report {
-                        adData[key, default: CategoryAdTotals()].cost += value.cost
-                        adData[key, default: CategoryAdTotals()].clicks += value.clicks
-                        adData[key, default: CategoryAdTotals()].conversions += value.conversions
-                        adData[key, default: CategoryAdTotals()].value += value.value
-                    }
-                } catch {
-                    try Task.checkCancellation()
-                    report = CategoryReportSnapshot(data)
-                    trendCategory = ["Total", "Total"]
-                    ads = [:]
-                    self.error = "广告指标读取失败。\(error.localizedDescription)"
-                    return
-                }
-            }
-            try Task.checkCancellation()
-            ads = adData
-            report = CategoryReportSnapshot(data)
-            trendCategory = ["Total", "Total"]
-            error = nil
-        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            advertising = updated
+        } catch {
+            if !Task.isCancelled { self.error = "广告指标读取失败。\(error.localizedDescription)" }
+        }
     }
 
     private var reportOverview: some View {
@@ -563,7 +561,17 @@ struct CategoryWeeklyView: View {
         let priorWeek = previousWeek()
         let prior = priorWeek.flatMap { report.rowsByWeek[$0] }?.first { [$0.parent, $0.child] == trendCategory }
         return VStack(alignment: .leading, spacing: 16) {
-            Text(categoryTitle)
+            ViewThatFits(in: .horizontal) {
+                HStack { filterControls.fixedSize(); Spacer(); bubbleWeekPicker(weeks: weeks, selection: week) }
+                VStack(alignment: .leading) {
+                    filterControls
+                    bubbleWeekPicker(weeks: weeks, selection: week)
+                }
+            }
+            if selected == nil {
+                Text("该组合本周无数据").foregroundStyle(.secondary)
+            }
+            Text([categoryTitle, selection.countryCode].compactMap { $0 }.joined(separator: " · "))
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
@@ -572,7 +580,7 @@ struct CategoryWeeklyView: View {
                     let value = selected.flatMap { metricValue(metric, $0) }
                     let delta = change(value, prior.flatMap { metricValue(metric, $0) })
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(metric.rawValue).font(.subheadline).foregroundStyle(.secondary)
+                        Text(metric == .roi && selected.map(isEstimated) == true ? "绩效 ROI（估算）" : metric.rawValue).font(.subheadline).foregroundStyle(.secondary)
                         Text(metric == .spend || metric == .sales
                              ? value.map { trendCurrency($0, digits: 2) } ?? "—"
                              : formatted(value, for: metric))
@@ -587,61 +595,76 @@ struct CategoryWeeklyView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            if reportWidth >= 1120 {
-                Grid(alignment: .topLeading, horizontalSpacing: 20) {
-                    GridRow {
-                        reportCard(fillHeight: true) { trend }
-                        reportCard(fillHeight: true) { spendScatter }
-                            .frame(width: min(420, reportWidth * 0.30))
-                    }
-                }
-            } else {
-                reportCard { trend }
+            reportCard { trend }
+            let layout = reportWidth >= 1120
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+                : AnyLayout(VStackLayout(spacing: 16))
+            layout {
                 reportCard { spendScatter }
+                reportCard {
+                    WeeklyCountryCard(index: index, week: week, selection: $selection,
+                                      customBaseline: validBaseline, style: WeeklyCountryStyle(storedValue: countryStyle))
+                }
+            }
+            if !index.countryCodes.isEmpty {
+                WeeklyCountryDetails(index: index, week: week, selection: $selection)
             }
         }
         .padding(.bottom, 8)
     }
 
-    private func reportCard<Content: View>(fillHeight: Bool = false,
-                                          @ViewBuilder content: () -> Content) -> some View {
+    private var filterControls: some View {
+        HStack {
+            if !index.countryCodes.isEmpty {
+                Picker("国家", selection: $selection.countryCode) {
+                    Text("全部国家").tag(String?.none)
+                    ForEach(Array(Set(index.countries(forWeek: week) + [selection.countryCode].compactMap { $0 })).sorted(), id: \.self) { code in
+                        Text(WeeklyCountryCard.name(for: code)).tag(Optional(code))
+                    }
+                }.fixedSize()
+            }
+            if trendCategory[0] != "Total" {
+                Button("清除类目") { trendCategory = ["Total", "Total"] }
+            }
+            Button("清除全部") {
+                trendCategory = ["Total", "Total"]
+                selection.countryCode = nil
+            }
+            .disabled(selection.countryCode == nil && trendCategory[0] == "Total")
+        }
+    }
+
+    private func reportCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
             .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil,
-                   alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var validBaseline: Double? {
+        customROIBaseline.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+    }
+
+    private func isEstimated(_ row: CategoryWeek) -> Bool {
+        guard let code = selection.countryCode else { return false }
+        return index.isEstimated(row, in: code)
     }
 
     private var spendScatter: some View {
         let parent = trendCategory[0]
-        let weeks = Array(report.rowsByWeek.keys.sorted().suffix(4))
-        let selectedWeek = selectedBubbleWeek.flatMap { weeks.contains($0) ? $0 : nil } ?? week
-        let data = CategoryWeeklyBubbleData(week: selectedWeek, parent: parent == "Total" ? nil : parent,
-                                           rowsByWeek: report.rowsByWeek, daysByWeek: report.daysByWeek)
-        let custom = customROIBaseline.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        let data = CategoryWeeklyBubbleData(week: week, parent: parent == "Total" ? nil : parent,
+                                           rowsByWeek: report.rowsByWeek, daysByWeek: global.daysByWeek,
+                                           isEstimated: isEstimated)
         return VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    bubbleTitle.fixedSize()
-                    Spacer(minLength: 8)
-                    bubbleWeekPicker(weeks: weeks, selection: selectedWeek)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    bubbleTitle
-                    bubbleWeekPicker(weeks: weeks, selection: selectedWeek)
-                }
-            }
+            bubbleTitle
             Text(parent == "Total" ? "二级类目" : "\(parent) · 三级类目")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            CategoryWeeklyBubbleChart(data: data, baseline: custom ?? data.automaticBaseline,
-                                      isCustomBaseline: custom != nil, selectedCategory: trendCategory,
-                                      onSelect: selectCategory)
-        }
-        .onChange(of: weeks) {
-            if let selectedBubbleWeek, !weeks.contains(selectedBubbleWeek) {
-                self.selectedBubbleWeek = nil
-            }
+            CategoryWeeklyBubbleChart(data: data, baseline: validBaseline ?? data.automaticBaseline,
+                                      isCustomBaseline: validBaseline != nil,
+                                      selectedID: .category(parent, trendCategory[1]),
+                                      scopeID: selection.countryCode ?? "all",
+                                      onSelect: { selection.select($0) })
         }
     }
 
@@ -650,9 +673,9 @@ struct CategoryWeeklyView: View {
     }
 
     private func bubbleWeekPicker(weeks: [String], selection: String) -> some View {
-        Picker("气泡图报表周", selection: Binding(
+        Picker("报表周", selection: Binding(
             get: { selection },
-            set: { selectedBubbleWeek = $0 == weeks.last ? nil : $0 }
+            set: { self.selection.week = $0 }
         )) {
             ForEach(weeks, id: \.self) { item in
                 Text(weeks.first?.prefix(4) == weeks.last?.prefix(4)
@@ -681,20 +704,13 @@ struct CategoryWeeklyView: View {
     }
 
     private var trend: some View {
-        let series = report.seriesByCategory[trendCategory, default: []]
-        return VStack(alignment: .leading, spacing: 6) {
-            if series.isEmpty {
-                Text("周趋势").font(.headline)
-                Text("暂无趋势数据").foregroundStyle(.secondary).frame(height: 52)
-            } else {
-                trendChart(series)
-            }
-        }
+        trendChart(index.trend(for: selection))
     }
 
     private func trendChart(_ series: [CategoryWeek]) -> some View {
         let amountNames = ["日均消费", "日均销售", "渠道边贡"]
         let roiMetrics: [CategoryMetric] = [.roi, .adROI]
+        let segments = WeeklySelection.trendSegments(for: series.map(\.week))
         let amounts = series.map { row in
             [row.dailySpend, metricValue(.sales, row), row.contribution]
         }
@@ -747,6 +763,12 @@ struct CategoryWeeklyView: View {
             .accessibilityAddTraits(.isHeader)
 
             Chart {
+                if let selected = series.firstIndex(where: { $0.week == week }) {
+                    RuleMark(x: .value("选中周", Double(selected)))
+                        .foregroundStyle(Color.secondary.opacity(0.5))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .accessibilityLabel("选中周 " + trendWeekLabel(week))
+                }
                 ForEach(series.indices, id: \.self) { index in
                     let week = series[index].week
                     ForEach(amountNames.indices, id: \.self) { column in
@@ -768,7 +790,7 @@ struct CategoryWeeklyView: View {
                         if let value = ratios[index][column] {
                             let metric = roiMetrics[column]
                             let y = value * roiScale
-                            let segment = ratios[..<index].filter { $0[column] == nil }.count
+                            let segment = segments[index] + ratios[..<index].filter { $0[column] == nil }.count
                             LineMark(x: .value("统计周", Double(index)), y: .value("绘图高度", y),
                                      series: .value("连续数据", "\(column)-\(segment)"))
                                 .foregroundStyle(by: .value("指标", metric.rawValue))
@@ -827,11 +849,14 @@ struct CategoryWeeklyView: View {
                     }
                     .allowsHitTesting(false)
                     CategoryTrendHoverOverlay(proxy: proxy, weeks: series.map(\.week),
-                                              panelID: "category-\(accountID)-\(trendCategory.joined(separator: "/"))",
+                                              panelID: "category-\(accountID)-\(selection.countryCode ?? "all")-\(trendCategory.joined(separator: "/"))",
                                               values: zip(amounts, ratios).map { $0 + $1 }) { index in
                         let current = amounts[index] + ratios[index]
-                        let previous = index > 0 ? amounts[index - 1] + ratios[index - 1] : []
-                        return trendDetails(week: series[index].week, names: names, colors: colors,
+                        let adjacent = index > 0 && segments[index] == segments[index - 1]
+                        let previous = adjacent ? amounts[index - 1] + ratios[index - 1] : []
+                        var labels = names
+                        if isEstimated(series[index]) { labels[amountNames.count] += "（估算）" }
+                        return trendDetails(week: series[index].week, names: labels, colors: colors,
                                             values: current, previous: previous)
                     }
                 }
@@ -923,7 +948,7 @@ struct CategoryWeeklyView: View {
     }
 
     private func metricValue(_ metric: CategoryMetric, _ row: CategoryWeek) -> Double? {
-        let ad = ads[row.id]
+        let ad = advertising.totals(for: selection.countryCode)[row.id]
         return switch metric {
         case .spend: row.dailySpend
         case .roi: row.roi
@@ -980,7 +1005,7 @@ struct CategoryWeeklyView: View {
                             ForEach(CategoryMetric.allCases) { metric in
                                 let value = metricValue(metric, row)
                                 let previousValue = prior.flatMap { metricValue(metric, $0) }
-                                let label = formatted(value, for: metric)
+                                let label = formatted(value, for: metric) + (metric == .roi && isEstimated(row) && value != nil ? " 估算" : "")
                                 let note = metric == .channelContribution
                                     ? row.contribution.map { "合计 \(trendCurrency($0, digits: 2))" }
                                     : change(value, previousValue)
@@ -1105,12 +1130,7 @@ struct CategoryWeeklyView: View {
     }
 
     private func previousWeek() -> String? {
-        guard let year = Int(week.prefix(4)), let number = Int(week.suffix(2)), number > 0 else { return nil }
-        if number > 1 { return String(format: "%04d%02d", year, number - 1) }
-        let lastDay = String(format: "%04d-12-31", year - 1)
-        guard let start = WeekCalendar.weekStartSunday(forDay: lastDay) else { return nil }
-        let end = WeekCalendar.plaWeekLabel(forWeekStartDay: start)?.replacingOccurrences(of: "-W", with: "")
-        return end?.hasPrefix(String(year - 1)) == true ? end : report.rowsByWeek.keys.filter { $0.hasPrefix(String(year - 1)) && $0.suffix(2) >= "52" }.max()
+        WeekCalendar.previousPLAWeekKey(for: week)
     }
 
     private func change(_ value: Double?, _ previous: Double?) -> String {

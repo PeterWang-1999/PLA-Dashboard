@@ -2,6 +2,48 @@ import XCTest
 @testable import PLADashboard
 
 final class CategoryWeeklyBubbleDataTests: XCTestCase {
+    func testCountryPairing() throws {
+        func data(usHistory: [CategoryWeek]) throws -> CategoryWeeklyBubbleData {
+            let index = try WeeklyCountryIndex(channel: .init(
+                all: [row("202651", roi: 1.25)],
+                byCountry: [
+                    "US": usHistory + [row("202651")],
+                    "CA": [row("202650", spend: 20), row("202651")]
+                ]
+            ))
+            return CategoryWeeklyBubbleData(week: "202651", category: ["Toys", "Puzzles"], index: index)
+        }
+
+        let complete = try data(usHistory: [row("202650", spend: 10)])
+        XCTAssertEqual(complete.automaticBaseline, 1.25)
+        XCTAssertEqual(complete.points.first { $0.id == .country("US") }?.previous?.dailySpend, 10)
+        XCTAssertEqual(complete.points.first { $0.id == .country("CA") }?.previous?.dailySpend, 20)
+        let gap = try data(usHistory: [row("202649", spend: 30)])
+        let point = try XCTUnwrap(gap.points.first { $0.id == .country("US") })
+        XCTAssertNil(point.previous)
+        XCTAssertEqual(gap.points.first { $0.id == .country("CA") }?.previous?.dailySpend, 20)
+    }
+
+    func testEstimatedParentInBothDimensions() throws {
+        let total = CategoryWeek(week: "202651", parent: "Total", child: "Total", spend: 700,
+                                 dailySpend: 100, roi: 1, sales: nil, orders: nil, contribution: nil)
+        let leaf = CategoryWeek(week: "202651", parent: "Toys", child: "Puzzles", spend: 70,
+                                dailySpend: 10, roi: 1.25, sales: 140, orders: nil, contribution: nil)
+        let index = try WeeklyCountryIndex(channel: .init(all: [total], byCountry: ["US": [leaf]]))
+        let countries = CategoryWeeklyBubbleData(week: "202651", category: ["Toys", "Total"], index: index)
+        let country = try XCTUnwrap(countries.points.first)
+        XCTAssertTrue(country.isEstimated)
+        XCTAssertEqual(country.current.dailySales, 20)
+
+        let snapshot = index.snapshot(for: "US")
+        let categories = CategoryWeeklyBubbleData(week: "202651", parent: nil, rowsByWeek: snapshot.rowsByWeek,
+                                                  daysByWeek: snapshot.daysByWeek,
+                                                  isEstimated: { index.isEstimated($0, in: "US") })
+        let category = try XCTUnwrap(categories.points.first)
+        XCTAssertEqual(category.id, .category("Toys", "Total"))
+        XCTAssertTrue(category.isEstimated)
+    }
+
     func testPreviousWeekDoesNotSkipMissingWeeks() {
         XCTAssertEqual(WeekCalendar.previousPLAWeekKey(for: "202701"), "202653")
         XCTAssertEqual(WeekCalendar.previousPLAWeekKey(for: "202602"), "202601")

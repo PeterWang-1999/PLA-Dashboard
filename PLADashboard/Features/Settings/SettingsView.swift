@@ -291,8 +291,24 @@ private struct CategoryWeeklyBaselineSettings: View {
     @State private var draft = ""
     @State private var invalid = false
 
+    @AppStorage private var countryStyle: String
+
+    init(accountID: String) {
+        self.accountID = accountID
+        _countryStyle = AppStorage(wrappedValue: WeeklyCountryStyle.bubble.rawValue,
+                                   AppSettings.categoryWeeklyCountryStyleKey(accountID: accountID))
+    }
+
     var body: some View {
         Section("类目周报") {
+            Picker("国家图表", selection: Binding(
+                get: { WeeklyCountryStyle(storedValue: countryStyle) },
+                set: { countryStyle = $0.rawValue }
+            )) {
+                Text("气泡图").tag(WeeklyCountryStyle.bubble)
+                Text("世界地图").tag(WeeklyCountryStyle.map)
+            }
+            .pickerStyle(.segmented)
             TextField("绩效 ROI 基准线", text: $draft, prompt: Text("自动"))
                 .onSubmit(save)
             if invalid {
