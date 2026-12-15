@@ -25,22 +25,20 @@ struct BIDownloadsView: View {
     private var connected: Bool { store.connectedAccounts.contains(accountID) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if !connected {
-                    BIStatusNotice(
-                        title: "登录后开始下载",
-                        detail: "请在「设置 → 账户管理」登录 BI Data。",
-                        symbol: "person.crop.circle.badge.exclamationmark",
-                        tint: .orange
-                    )
-                }
-                schedules
-                history
+        VStack(alignment: .leading, spacing: 20) {
+            if !connected {
+                BIStatusNotice(
+                    title: "登录后开始下载",
+                    detail: "请在「设置 → 账户管理」登录 BI Data。",
+                    symbol: "person.crop.circle.badge.exclamationmark",
+                    tint: .orange
+                )
             }
-            .padding(22)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            schedules
+            history
         }
+        .padding(22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .navigationTitle("数据下载")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -94,10 +92,23 @@ struct BIDownloadsView: View {
                     symbol: "clock"
                 )
             } else {
-                ForEach(workspace.schedules) { task in
-                    scheduleCard(task)
+                if workspace.schedules.count > 2 {
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            scheduleCards
+                        }
+                    }
+                    .frame(height: 210)
+                } else {
+                    scheduleCards
                 }
             }
+        }
+    }
+
+    private var scheduleCards: some View {
+        ForEach(workspace.schedules) { task in
+            scheduleCard(task)
         }
     }
 
@@ -165,7 +176,11 @@ struct BIDownloadsView: View {
                     }
                     .width(min: 78, ideal: 130)
                     TableColumn("状态") { run in
-                        BIStatusLabel(status: run.status)
+                        if store.hasImportedReport(run, accountID: accountID) {
+                            BIStatusLabel(title: "已导入", symbol: "checkmark.circle.fill", tint: .green)
+                        } else {
+                            BIStatusLabel(status: run.status)
+                        }
                     }
                     .width(min: 72, ideal: 98)
                     TableColumn("创建时间") { run in
@@ -180,7 +195,7 @@ struct BIDownloadsView: View {
                 }
                 .tableStyle(.inset(alternatesRowBackgrounds: true))
                 .environment(\.defaultMinListRowHeight, 36)
-                .frame(height: 31 + CGFloat(min(workspace.runs.count, 8)) * 36)
+                .frame(maxHeight: .infinity)
                 .clipShape(.rect(cornerRadius: 8))
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)) }
             }
@@ -188,7 +203,8 @@ struct BIDownloadsView: View {
     }
 
     private func actionTitle(_ run: BIDownloadRun) -> String {
-        switch run.status {
+        if store.hasImportedReport(run, accountID: accountID) { return "查看详情" }
+        return switch run.status {
         case .completed: run.reportKind.openTitle
         case .failed, .connectionFailed, .needsLogin: "查看原因"
         default: "查看进度"
@@ -196,7 +212,7 @@ struct BIDownloadsView: View {
     }
 
     private func open(_ run: BIDownloadRun) {
-        guard run.status == .completed else {
+        guard run.status == .completed, !store.hasImportedReport(run, accountID: accountID) else {
             sheet = .detail(run.id)
             return
         }
@@ -208,7 +224,7 @@ struct BIDownloadsView: View {
         let url: URL
         var copyError: String?
         do {
-            url = try BIDownloadStore.copyToDownloads(source, for: run)
+            url = run.origin == .scheduled ? source : try BIDownloadStore.copyToDownloads(source, for: run)
         } catch {
             url = source
             copyError = "无法复制报表到「下载」。\(error.localizedDescription)"

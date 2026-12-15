@@ -562,6 +562,12 @@ final class BIDownloadStore {
             .appendingPathComponent(run.reportKind.rawValue).appendingPathExtension(run.reportKind.fileExtension)
     }
 
+    func hasImportedReport(_ run: BIDownloadRun, accountID: String) -> Bool {
+        guard run.origin == .scheduled, run.status == .completed,
+              let source = downloadURL(for: run, accountID: accountID) else { return false }
+        return FileManager.default.fileExists(atPath: CategoryReportArchive.url(for: source).path)
+    }
+
     static func copyToDownloads(_ source: URL, for run: BIDownloadRun) throws -> URL {
         let files = FileManager.default
         let folder = try files.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -601,7 +607,8 @@ final class BIDownloadStore {
         }
     }
 
-    private func updateRun(_ id: UUID, accountID: String, _ edit: (inout BIDownloadRun) -> Void) {
+    @discardableResult
+    private func updateRun(_ id: UUID, accountID: String, _ edit: (inout BIDownloadRun) -> Void) -> Bool {
         change(accountID) {
             guard let index = $0.runs.firstIndex(where: { $0.id == id }) else { return }
             edit(&$0.runs[index])
@@ -673,6 +680,10 @@ final class BIDownloadStore {
                     self.connectedAccounts.insert(accountID)
                     self.updateRun(run.id, accountID: accountID) { $0.status = status }
                 }
+                if run.origin == .scheduled {
+                    await self.importScheduledReport(run, from: output, accountID: accountID)
+                    return
+                }
                 self.updateRun(run.id, accountID: accountID) {
                     $0.status = .completed
                     $0.detail = nil
@@ -689,6 +700,29 @@ final class BIDownloadStore {
                     $0.status = failure?.status ?? .failed
                     $0.detail = failure?.message ?? "无法完成 BI Data 操作，请检查报表页面后重试。"
                 }
+            }
+        }
+    }
+
+    private func importScheduledReport(_ run: BIDownloadRun, from source: URL, accountID: String) async {
+        do {
+            try await CategoryReportArchive.importReport(run.reportKind, from: source)
+        } catch {
+            updateRun(run.id, accountID: accountID) {
+                $0.status = .failed
+                $0.detail = "下载成功，但导入失败。原文件已保存在应用中。\(error.localizedDescription)"
+            }
+            return
+        }
+        guard updateRun(run.id, accountID: accountID, {
+            $0.status = .completed
+            $0.detail = nil
+        }) else { return }
+        do {
+            try FileManager.default.removeItem(at: source)
+        } catch {
+            updateRun(run.id, accountID: accountID) {
+                $0.detail = "报表已导入，但无法删除原文件。\(error.localizedDescription)"
             }
         }
     }

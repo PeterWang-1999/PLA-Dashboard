@@ -99,7 +99,7 @@ private enum CategoryMetric: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
-private struct CategoryAdTotals {
+private struct CategoryAdTotals: Codable {
     var cost = 0.0
     var clicks = 0.0
     var conversions = 0.0
@@ -148,6 +148,32 @@ private actor CategoryAdReader {
                 totals[key, default: CategoryAdTotals()].value += value
             }
         }
+    }
+}
+
+enum CategoryReportArchive {
+    static func url(for source: URL) -> URL {
+        source.deletingPathExtension().appendingPathExtension("imported.json")
+    }
+
+    static func importReport(_ report: BIReport, from source: URL) async throws {
+        let data: Data
+        switch report {
+        case .channelAnalysis:
+            data = try JSONEncoder().encode(await CategoryReportReader().read(source))
+        case .productDetail:
+            data = try JSONEncoder().encode(await CategoryAdReader().read(source, sheet: 1))
+        case .productSales:
+            throw ImportPipelineError.invalidSyncData("此报表不属于定时周报。")
+        }
+        try Task.checkCancellation()
+        try data.write(to: url(for: source), options: .atomic)
+    }
+
+    fileprivate static func read<T: Decodable>(_ type: T.Type, for source: URL) throws -> T? {
+        let archive = url(for: source)
+        guard FileManager.default.fileExists(atPath: archive.path) else { return nil }
+        return try JSONDecoder().decode(type, from: Data(contentsOf: archive))
     }
 }
 
@@ -429,13 +455,23 @@ struct CategoryWeeklyView: View {
 
     private func load(_ url: URL, details: [URL] = []) async {
         do {
-            let data = try await CategoryReportReader().read(url)
+            let data: [CategoryWeek]
+            if let imported = try CategoryReportArchive.read([CategoryWeek].self, for: url) {
+                data = imported
+            } else {
+                data = try await CategoryReportReader().read(url)
+            }
             try Task.checkCancellation()
             var adData: [[String]: CategoryAdTotals] = [:]
             let workbook = url.pathExtension.lowercased() == "xlsx"
             for file in workbook ? [url] : details {
                 do {
-                    let report = try await CategoryAdReader().read(file, sheet: workbook ? 5 : 1)
+                    let report: [[String]: CategoryAdTotals]
+                    if let imported = try CategoryReportArchive.read([[String]: CategoryAdTotals].self, for: file) {
+                        report = imported
+                    } else {
+                        report = try await CategoryAdReader().read(file, sheet: workbook ? 5 : 1)
+                    }
                     for (key, value) in report {
                         adData[key, default: CategoryAdTotals()].cost += value.cost
                         adData[key, default: CategoryAdTotals()].clicks += value.clicks

@@ -659,9 +659,11 @@ struct BIRunDetailSheet: View {
 
     private var failed: Bool { [.failed, .connectionFailed, .needsLogin].contains(run.status) }
 
+    private var imported: Bool { store.hasImportedReport(run, accountID: accountID) }
+
     var body: some View {
         BIFormSheet(
-            title: failed ? "任务详情" : "导出进度",
+            title: failed || run.status == .completed ? "任务详情" : "导出进度",
             subtitle: "\(run.submittedAt.formatted(BIDateText.schedule)) · 北京时间",
             width: 486
         ) {
@@ -672,7 +674,13 @@ struct BIRunDetailSheet: View {
                     BIFormRow(title: "品类") { Text(category) }
                 }
                 BIFormRow(title: "报表周") { Text(run.filters.weekLabel) }
-                BIFormRow(title: "状态") { BIStatusLabel(status: run.status) }
+                BIFormRow(title: "状态") {
+                    if imported {
+                        BIStatusLabel(title: "已导入", symbol: "checkmark.circle.fill", tint: .green)
+                    } else {
+                        BIStatusLabel(status: run.status)
+                    }
+                }
             }
             if failed {
                 BIStatusNotice(
@@ -680,6 +688,12 @@ struct BIRunDetailSheet: View {
                     detail: run.detail ?? "可按原筛选条件重试。",
                     symbol: run.status == .connectionFailed ? "wifi.slash" : "exclamationmark.circle",
                     tint: .orange
+                )
+            } else if imported {
+                BIStatusNotice(
+                    title: run.detail == nil ? "原始报表已清理" : "原始报表清理失败",
+                    detail: run.detail ?? "导入后的数据仍可在类目周报中读取。",
+                    symbol: run.detail == nil ? "checkmark.circle" : "exclamationmark.circle"
                 )
             } else if run.status != .completed {
                 BIStatusNotice(

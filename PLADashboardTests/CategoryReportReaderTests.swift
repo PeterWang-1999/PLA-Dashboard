@@ -31,6 +31,27 @@ final class CategoryReportReaderTests: XCTestCase {
         XCTAssertNil(rows.first?.contribution)
     }
 
+    func testImportedChannelReportRemainsReadableAfterRemovingSource() async throws {
+        let source = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("csv")
+        let archive = CategoryReportArchive.url(for: source)
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: archive)
+        }
+        let csv = """
+        日期,国家,二级品类,三级品类,cost,日均cost,bi_roi,sales_total,orders_total
+        2026-W49,Total,Toys,Puzzles,100,20,1.1,170,5
+        """
+        try Data(csv.utf8).write(to: source)
+        try await CategoryReportArchive.importReport(.channelAnalysis, from: source)
+        try FileManager.default.removeItem(at: source)
+
+        let rows = try JSONDecoder().decode([CategoryWeek].self, from: Data(contentsOf: archive))
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.dailySpend, 20)
+    }
+
     private func read(_ csv: String) async throws -> [CategoryWeek] {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString).appendingPathExtension("csv")
