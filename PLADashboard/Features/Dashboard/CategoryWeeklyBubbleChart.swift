@@ -55,9 +55,14 @@ struct CategoryWeeklyBubbleChart: View {
                     RuleMark(y: .value("基准 ROI", baseline))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [5, 4]))
                         .foregroundStyle(.secondary)
-                        .annotation(position: .top, alignment: .trailing) {
-                            Text("\(baselineName) \(roi(baseline))")
-                                .font(.caption2).foregroundStyle(.secondary)
+                        .annotation(position: .top, alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(baselineName)
+                                Text(roi(baseline)).monospacedDigit()
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
                         }
                         .accessibilityLabel(baselineName)
                         .accessibilityValue(roi(baseline))
