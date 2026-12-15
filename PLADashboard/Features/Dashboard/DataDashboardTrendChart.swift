@@ -4,6 +4,14 @@ import AppKit
 enum DashboardTrendStyle {
     static let barCornerRadius: CGFloat = 4
 
+    static let categoryPalette: [Color] = [
+        Color(red: 0.43, green: 0.52, blue: 0.64),
+        Color(red: 0.56, green: 0.70, blue: 0.86),
+        Color(red: 0.76, green: 0.68, blue: 0.52),
+        Color(red: 0.35, green: 0.69, blue: 0.66),
+        Color(red: 0.66, green: 0.60, blue: 0.78)
+    ]
+
     static func transition(reduceMotion: Bool) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.82)
     }

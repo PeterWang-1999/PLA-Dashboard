@@ -214,6 +214,14 @@ private struct CategoryTableScrollContent<Content: View>: View {
 
 struct CategoryWeeklyView: View {
     let accountID: String
+    @AppStorage private var customROIBaseline: Double?
+    @State private var selectedBubbleWeek: String?
+
+    init(accountID: String) {
+        self.accountID = accountID
+        _customROIBaseline = AppStorage(AppSettings.categoryWeeklyROIBaselineKey(accountID: accountID))
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(BIDownloadStore.self) private var store
     @State private var report = CategoryReportSnapshot()
@@ -552,25 +560,57 @@ struct CategoryWeeklyView: View {
 
     private var spendScatter: some View {
         let parent = trendCategory[0]
-        let showChildren = parent != "Total"
-        let points = current.compactMap { row -> CategorySpendScatter.Point? in
-            let isInScope = showChildren
-                ? row.parent == parent && row.child != "Total"
-                : row.parent != "Total" && row.child == "Total"
-            guard isInScope else { return nil }
-            guard let spend = row.dailySpend, let roi = row.roi,
-                  spend.isFinite, roi.isFinite else { return nil }
-            return .init(row: row, name: showChildren ? row.child : row.parent, spend: spend, roi: roi)
+        let weeks = Array(report.rowsByWeek.keys.sorted().suffix(4))
+        let selectedWeek = selectedBubbleWeek.flatMap { weeks.contains($0) ? $0 : nil } ?? week
+        let data = CategoryWeeklyBubbleData(week: selectedWeek, parent: parent == "Total" ? nil : parent,
+                                           rowsByWeek: report.rowsByWeek, daysByWeek: report.daysByWeek)
+        let custom = customROIBaseline.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        return VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    bubbleTitle.fixedSize()
+                    Spacer(minLength: 8)
+                    bubbleWeekPicker(weeks: weeks, selection: selectedWeek)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    bubbleTitle
+                    bubbleWeekPicker(weeks: weeks, selection: selectedWeek)
+                }
+            }
+            Text(parent == "Total" ? "二级类目" : "\(parent) · 三级类目")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            CategoryWeeklyBubbleChart(data: data, baseline: custom ?? data.automaticBaseline,
+                                      isCustomBaseline: custom != nil, selectedCategory: trendCategory,
+                                      onSelect: selectCategory)
         }
-        let baseline = current.first { $0.parent == parent && $0.child == "Total" }?.roi
-        return CategorySpendScatter(
-            points: points,
-            baseline: baseline.flatMap { $0.isFinite ? $0 : nil },
-            scope: showChildren ? parent : "全类目",
-            isShowingChildren: showChildren,
-            selectedCategory: trendCategory,
-            onSelect: selectCategory
-        )
+        .onChange(of: weeks) {
+            if let selectedBubbleWeek, !weeks.contains(selectedBubbleWeek) {
+                self.selectedBubbleWeek = nil
+            }
+        }
+    }
+
+    private var bubbleTitle: some View {
+        Text("日均消费与绩效 ROI").font(.headline).accessibilityAddTraits(.isHeader)
+    }
+
+    private func bubbleWeekPicker(weeks: [String], selection: String) -> some View {
+        Picker("气泡图报表周", selection: Binding(
+            get: { selection },
+            set: { selectedBubbleWeek = $0 == weeks.last ? nil : $0 }
+        )) {
+            ForEach(weeks, id: \.self) { item in
+                Text(weeks.first?.prefix(4) == weeks.last?.prefix(4)
+                     ? "W\(item.suffix(2))" : trendWeekLabel(item))
+                    .accessibilityLabel(trendWeekLabel(item))
+                    .tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
     }
 
     private func tableTitle(_ title: String, count: Int, scope: String? = nil) -> some View {
@@ -634,13 +674,7 @@ struct CategoryWeeklyView: View {
             .filter { abs($0) >= tickStep * 0.45 } + [0.0]).sorted()
         let names = amountNames + roiMetrics.map(\.rawValue)
         // Muted fills keep the amount series quiet; ROI lines carry the contrast.
-        let colors: [Color] = [
-            Color(red: 0.43, green: 0.52, blue: 0.64),
-            Color(red: 0.56, green: 0.70, blue: 0.86),
-            Color(red: 0.76, green: 0.68, blue: 0.52),
-            Color(red: 0.35, green: 0.69, blue: 0.66),
-            Color(red: 0.66, green: 0.60, blue: 0.78)
-        ]
+        let colors = DashboardTrendStyle.categoryPalette
 
         return VStack(spacing: 14) {
             ViewThatFits(in: .horizontal) {
@@ -1026,203 +1060,6 @@ struct CategoryWeeklyView: View {
     }
 }
 
-
-private struct CategorySpendScatter: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    struct Point: Identifiable {
-        let row: CategoryWeek
-        let name: String
-        let spend: Double
-        let roi: Double
-
-        var id: [String] { row.id }
-        var spendingLabel: String {
-            spend.formatted(.currency(code: "USD").precision(.fractionLength(2)))
-        }
-        var roiLabel: String {
-            roi.formatted(.number.precision(.fractionLength(4)))
-        }
-        var metrics: String {
-            "日均消费 \(spendingLabel)，绩效 ROI \(roiLabel)"
-        }
-    }
-
-    private enum HoverTarget: Equatable {
-        case point(Point.ID)
-        case baseline
-    }
-
-    let points: [Point]
-    let baseline: Double?
-    let scope: String
-    let isShowingChildren: Bool
-    let selectedCategory: [String]
-    let onSelect: (CategoryWeek) -> Void
-
-    @State private var hoverTarget: HoverTarget?
-
-    private var dotColor: Color {
-        colorScheme == .dark ? Color(red: 0.58, green: 0.67, blue: 0.78)
-            : Color(red: 0.36, green: 0.47, blue: 0.60)
-    }
-
-    private var highlightedDotColor: Color {
-        colorScheme == .dark ? Color(red: 0.79, green: 0.87, blue: 0.95)
-            : Color(red: 0.18, green: 0.29, blue: 0.43)
-    }
-
-    private var focusedID: Point.ID? {
-        if case .point(let id) = hoverTarget { return id }
-        return points.first { [$0.row.parent, $0.row.child] == selectedCategory }?.id
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("日均消费与绩效 ROI").font(.headline).accessibilityAddTraits(.isHeader)
-            Text(isShowingChildren ? "\(scope) · 三级类目" : "二级类目")
-                .font(.caption).foregroundStyle(.secondary)
-            if points.isEmpty {
-                Text("暂无可绘制的消费和绩效 ROI 数据")
-                    .foregroundStyle(.secondary)
-                    .frame(height: 260)
-            } else {
-                scatter.frame(height: 260)
-            }
-        }
-        .onChange(of: points.map(\.id)) { clearHover() }
-        .onChange(of: baseline) { clearHover() }
-        .onDisappear { clearHover() }
-    }
-
-    private var scatter: some View {
-        let focusedID = self.focusedID
-        return Chart {
-            if let baseline {
-                RuleMark(y: .value("基准 ROI", baseline))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor).opacity(0.65))
-                    .accessibilityLabel("\(scope)本周绩效 ROI 基准")
-                    .accessibilityValue(baseline.formatted(.number.precision(.fractionLength(4))))
-            }
-            ForEach(points) { point in
-                PointMark(x: .value("日均消费", point.spend), y: .value("绩效 ROI", point.roi))
-                    .symbolSize(55)
-                    .foregroundStyle(focusedID == point.id ? highlightedDotColor : dotColor)
-                    .accessibilityLabel(point.name)
-                    .accessibilityValue(point.metrics)
-            }
-        }
-        .chartXScale(domain: .automatic(includesZero: true))
-        .chartYScale(domain: .automatic(includesZero: true))
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
-        .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
-        .chartXAxisLabel("日均消费（USD）")
-        .chartYAxisLabel("绩效 ROI", position: .leading)
-        .chartOverlay { proxy in
-            GeometryReader { geometry in
-                if let anchor = proxy.plotFrame {
-                    let plot = geometry[anchor]
-                    Color.clear.contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                updateHover(at: location, in: plot, proxy: proxy)
-                            case .ended:
-                                clearHover()
-                            }
-                        }
-                        .gesture(SpatialTapGesture().onEnded { tap in
-                            if let point = nearest(to: tap.location, in: plot, proxy: proxy) {
-                                clearHover()
-                                onSelect(point.row)
-                            }
-                        })
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-    }
-
-    private func updateHover(at location: CGPoint, in plot: CGRect, proxy: ChartProxy) {
-        let point = nearest(to: location, in: plot, proxy: proxy)
-        let target: HoverTarget
-        if let point {
-            target = .point(point.id)
-        } else if let baseline, let y = proxy.position(forY: baseline), plot.contains(location),
-                  abs(plot.minY + y - location.y) <= 5 {
-            target = .baseline
-        } else {
-            clearHover()
-            return
-        }
-        if hoverTarget != target { hoverTarget = target }
-        let panelID = "weekly-spend-\(scope)-\(point?.id.joined(separator: "/") ?? "baseline")"
-        TrendHoverPanelController.shared.show(
-            id: panelID, at: NSEvent.mouseLocation, content: AnyView(hoverPanel(for: point))
-        )
-    }
-
-    private func clearHover() {
-        guard hoverTarget != nil else { return }
-        hoverTarget = nil
-        TrendHoverPanelController.shared.hide()
-    }
-
-    private func hoverPanel(for point: Point?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(point?.name ?? "本周绩效 ROI 基准").font(.headline)
-            Divider()
-            Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
-                if let point {
-                    GridRow {
-                        Text("日均消费").gridColumnAlignment(.leading)
-                        Text(point.spendingLabel)
-                    }
-                    GridRow {
-                        Text("绩效 ROI")
-                        Text(point.roiLabel)
-                    }
-                }
-                if let baseline {
-                    GridRow {
-                        Text("\(scope)本周 ROI").gridColumnAlignment(.leading).foregroundStyle(.secondary)
-                        Text(baseline.formatted(.number.precision(.fractionLength(4))))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .font(.subheadline)
-        }
-        .monospacedDigit()
-        .frame(minWidth: 226, maxWidth: 340, alignment: .leading)
-        .padding(12)
-        .fixedSize()
-        .background(
-            reduceTransparency
-                ? AnyShapeStyle(Color(nsColor: .controlBackgroundColor))
-                : AnyShapeStyle(.regularMaterial),
-            in: RoundedRectangle(cornerRadius: 12)
-        )
-        .padding(8)
-    }
-
-    private func nearest(to location: CGPoint, in plot: CGRect, proxy: ChartProxy) -> Point? {
-        guard plot.insetBy(dx: -8, dy: -8).contains(location) else { return nil }
-        var best: Point?
-        var distance: CGFloat = 14
-        for point in points {
-            guard let x = proxy.position(forX: point.spend), let y = proxy.position(forY: point.roi) else { continue }
-            let candidate = hypot(plot.minX + x - location.x, plot.minY + y - location.y)
-            if candidate < distance {
-                distance = candidate
-                best = point
-            }
-        }
-        return best
-    }
-}
 
 private struct CategoryTrendHoverOverlay<Detail: View>: View {
     let proxy: ChartProxy

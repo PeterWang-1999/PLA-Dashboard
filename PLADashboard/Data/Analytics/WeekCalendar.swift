@@ -85,6 +85,21 @@ enum WeekCalendar {
         }
     }
 
+    /// Returns the adjacent prior PLA week for a validated report key.
+    static func previousPLAWeekKey(for week: String) -> String? {
+        guard week.count == 6, let year = Int(week.prefix(4)),
+              let number = Int(week.suffix(2)), (1...53).contains(number) else { return nil }
+        var iso = Calendar(identifier: .iso8601)
+        iso.timeZone = sundayCalendar.timeZone
+        let components = DateComponents(weekday: 7, weekOfYear: number, yearForWeekOfYear: year)
+        guard let saturday = iso.date(from: components),
+              let label = plaWeekLabel(forWeekStartDay: formatDay(weekStartSunday(for: saturday))),
+              label.replacingOccurrences(of: "-W", with: "") == week,
+              let previousSaturday = iso.date(byAdding: .day, value: -7, to: saturday) else { return nil }
+        return plaWeekLabel(forWeekStartDay: formatDay(weekStartSunday(for: previousSaturday)))?
+            .replacingOccurrences(of: "-W", with: "")
+    }
+
     /// PLA 周标签：周日–周六自然周，按该周**周六**的 ISO 周年/周次格式化为 `yyyy-Www`（如 `2026-W22`）。
     ///
     /// 与业务汇总表 `week_mapping` 一致：`2026-05-24`（周日）起的周对应 `2026-W22`。

@@ -8,10 +8,13 @@
 
 - `main` 已包含定时报表导入归档与源文件清理、下载记录自适应高度、类目周报加载状态及趋势浮窗修复。相关代码提交为 `c05c053`、`61729e5` 和 `06a3b1a`。
 - 已完成 macOS Debug 构建及 3 项周报读取测试。测试验证了删除原始 CSV 后仍可读取导入的数据。新版主窗口已确认显示，用户确认修改后的表现符合预期。真实 BI Data 定时任务的端到端执行尚无独立验收记录。
-- 主应用和 Safari 扩展在本机以团队 `UP7Y8A6WK2` 完成过开发签名验证。显式指定 Apple Development 的项目文件改动仍在本地，公开安装包尚未重新签名、公证或发布。
+- 主应用和 Safari 扩展在本机以团队 `UP7Y8A6WK2` 完成过开发签名验证。提交 `eff06d9` 已将 Apple Development 显式配置限定在 Debug，公开安装包尚未重新签名、公证或发布。
 - 提交 `82a3f23` 将旧分支的周趋势图样式、Liquid Glass 悬停浮窗和 BI Data 登录日检移植到 `main`。趋势图使用报表原始渠道边贡合计，表格沿用日均口径。周报加载、类目筛选、表头与冻结列、散点图、定时报表清理和下载记录详情沿用 `main` 的实现。
 - 整合后的 Xcode Debug 构建和 3 项 `CategoryReportReaderTests` 通过，已确认新版主窗口显示。回归测试覆盖周报读取和归档，玻璃浮窗的实际渲染及真实 BI 账户过期后的登录复查尚未单独验收。
-- 已移除干净的 `PLA_Dashboard-Weekly` 工作树。整合提交推送并确认远端收到后，删除了本地分支 `codex/category-weekly-layout` 和 `codex/category-weekly-ux`。清理后，本地与远端均只剩 `main`，仅有主工作树。
+- 已移除干净的 `PLA_Dashboard-Weekly` 工作树。整合提交推送并确认远端收到后，删除了本地分支 `codex/category-weekly-layout` 和 `codex/category-weekly-ux`。当时本地与远端均只剩 `main`，仅有主工作树。后续 GMC 实验另存于本地 `codex/gmc-sync-followup`，暂未合入 `main`。
+
+- 类目周报右侧加入可切最近四周的气泡图。横轴为日均消费，纵轴为绩效 ROI，面积表示日均 BI 销售额。气泡和上周虚线箭头共用弹簧插值，色板沿用左侧周趋势图。基准线按账户支持自动或自定义。
+- Xcode Debug 构建及 7 项定向测试通过，已重启并确认主窗口显示。实现与验收记录见 [气泡图设计](docs/superpowers/specs/2026-12-15-category-weekly-bubble-trails-design.md) 和 [实施计划](docs/superpowers/plans/2026-12-15-category-weekly-bubble-trails.md)。
 
 ## 2026-11-24
 

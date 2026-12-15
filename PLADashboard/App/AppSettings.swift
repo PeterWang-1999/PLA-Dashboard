@@ -19,6 +19,29 @@ enum AppSettings {
         "accounts.\(accountID).\(suffix)"
     }
 
+    static func categoryWeeklyROIBaselineKey(accountID: String) -> String {
+        scopedKey(accountID: accountID, suffix: "categoryWeekly.roiBaseline")
+    }
+
+    static func categoryWeeklyROIBaseline(accountID: String, userDefaults: UserDefaults = .standard) -> Double? {
+        let key = categoryWeeklyROIBaselineKey(accountID: accountID)
+        guard let value = userDefaults.object(forKey: key) as? Double,
+              value.isFinite, value >= 0 else { return nil }
+        return value
+    }
+
+    static func setCategoryWeeklyROIBaseline(
+        _ value: Double?, accountID: String, userDefaults: UserDefaults = .standard
+    ) {
+        let key = categoryWeeklyROIBaselineKey(accountID: accountID)
+        if let value {
+            guard value.isFinite, value >= 0 else { return }
+            userDefaults.set(value, forKey: key)
+        } else {
+            userDefaults.removeObject(forKey: key)
+        }
+    }
+
     static func gmcMerchantID(accountID: String, userDefaults: UserDefaults = .standard) -> String {
         userDefaults.string(forKey: scopedKey(accountID: accountID, suffix: "gmc.merchantID")) ?? ""
     }

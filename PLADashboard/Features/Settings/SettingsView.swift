@@ -38,6 +38,10 @@ struct SettingsView: View {
                 supportsBIData: accountStore.activeAccount?.kind == .selfBuilt
             )
 
+            if accountStore.activeAccount?.kind == .selfBuilt {
+                CategoryWeeklyBaselineSettings(accountID: accountID)
+            }
+
             Section {
                 Picker("每页行数", selection: $defaultPageSize) {
                     Text("20").tag(20)
@@ -279,4 +283,52 @@ private struct BIDefaultCategorySettings: View {
         .environment(AccountStore())
         .environment(DashboardSettingsNotifier())
         .environment(BIDownloadStore())
+}
+
+private struct CategoryWeeklyBaselineSettings: View {
+    let accountID: String
+    @Environment(\.locale) private var locale
+    @State private var draft = ""
+    @State private var invalid = false
+
+    var body: some View {
+        Section("类目周报") {
+            TextField("绩效 ROI 基准线", text: $draft, prompt: Text("自动"))
+                .onSubmit(save)
+            if invalid {
+                Text("请输入大于或等于 0 的有效数字。")
+                    .foregroundStyle(.red)
+            }
+            HStack {
+                Button("保存自定义基准", action: save)
+                Button("恢复自动") {
+                    AppSettings.setCategoryWeeklyROIBaseline(nil, accountID: accountID)
+                    draft = ""
+                    invalid = false
+                }
+            }
+            Text("自动模式使用所选周、当前类目范围的汇总绩效 ROI。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .onAppear {
+            draft = AppSettings.categoryWeeklyROIBaseline(accountID: accountID)?
+                .formatted(.number.locale(locale).grouping(.never).precision(.fractionLength(0...8))) ?? ""
+        }
+    }
+
+    private func save() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let separator = locale.decimalSeparator ?? "."
+        let parts = text.components(separatedBy: separator)
+        let digits = parts.joined()
+        guard parts.count <= 2, !digits.isEmpty,
+              digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Double(parts.joined(separator: ".")), value.isFinite else {
+            invalid = true
+            return
+        }
+        AppSettings.setCategoryWeeklyROIBaseline(value, accountID: accountID)
+        invalid = false
+    }
 }
