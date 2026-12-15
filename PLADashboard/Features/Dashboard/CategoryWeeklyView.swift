@@ -15,7 +15,13 @@ struct CategoryWeek: Codable, Identifiable {
     var id: [String] { [week, parent, child] }
 }
 
+private func weeklyCountryCode(_ raw: String) -> String? {
+    let code = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    return code.isEmpty || code == "TOTAL" ? nil : code
+}
+
 actor CategoryReportReader {
+    private var byCountry: [String: [CategoryWeek]] = [:]
     private var leaves: [[String]: [CategoryWeek]] = [:]
     private var headers: [String] = []
     private var rows: [CategoryWeek] = []
@@ -32,18 +38,34 @@ actor CategoryReportReader {
             guard let i = headers.firstIndex(of: key), fields.indices.contains(i) else { return "" }
             return fields[i].trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        func number(_ key: String) -> Double? { Double(value(key).replacingOccurrences(of: ",", with: "")) }
+        func number(_ key: String) -> Double? {
+            guard let amount = Double(value(key).replacingOccurrences(of: ",", with: "")),
+                  amount.isFinite else { return nil }
+            return amount
+        }
         let week = value("日期").replacingOccurrences(of: "-W", with: "")
         guard week.count == 6, Int(week) != nil else { return }
-        let channelContribution = number("渠道边贡").flatMap { $0.isFinite ? $0 : nil }
+        let channelContribution = number("渠道边贡")
         let row = CategoryWeek(week: week, parent: value("二级品类"), child: value("三级品类"), spend: number("cost"), dailySpend: number("日均cost"), roi: number("bi_roi"), sales: number("sales_total"), orders: number("orders_total"), contribution: channelContribution)
-        if value("国家").lowercased() == "total" { rows.append(row) }
+        let country = value("国家")
+        if let code = weeklyCountryCode(country), !row.parent.isEmpty, !row.child.isEmpty,
+           row.parent != "Total" || row.child == "Total" {
+            byCountry[code, default: []].append(row)
+        }
+        if country.lowercased() == "total" { rows.append(row) }
         else if row.parent != "Total", row.child != "Total" {
             leaves[[week, row.child], default: []].append(row)
         }
     }
 
     func read(_ url: URL) async throws -> [CategoryWeek] {
+        try await readArchive(url).all
+    }
+
+    func readArchive(_ url: URL) async throws -> WeeklyReportArchive<[CategoryWeek]> {
+        rows = []
+        byCountry = [:]
+        leaves = [:]
         if url.pathExtension.lowercased() == "xlsx" {
             try await StreamingXLSXRowParser(fileURL: url, sheetNumber: 4).forEachEvent { event in
                 switch event {
@@ -88,7 +110,7 @@ actor CategoryReportReader {
         guard rows.contains(where: { $0.parent != "Total" && $0.child != "Total" }) else {
             throw ImportPipelineError.invalidSyncData("报表缺少按国家汇总的三级类目。")
         }
-        return rows
+        return WeeklyReportArchive(all: rows, byCountry: byCountry)
     }
 }
 
@@ -99,53 +121,81 @@ private enum CategoryMetric: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
-private struct CategoryAdTotals: Codable {
+struct CategoryAdTotals: Codable {
     var cost = 0.0
     var clicks = 0.0
     var conversions = 0.0
     var value = 0.0
 }
 
-private actor CategoryAdReader {
-    private var totals: [[String]: CategoryAdTotals] = [:]
-    private var columns: [Int] = []
-    private let names = ["日期", "CMS2", "CMS3", "Market Cost", "Clicks", "Conversions", "Conversion Value"]
+actor CategoryAdReader {
+    private var accumulator = Accumulator()
 
     func read(_ url: URL, sheet: Int) async throws -> [[String]: CategoryAdTotals] {
+        try await readArchive(url, sheet: sheet).all
+    }
+
+    func readArchive(_ url: URL, sheet: Int) async throws -> WeeklyReportArchive<[[String]: CategoryAdTotals]> {
+        accumulator = Accumulator()
         try await StreamingXLSXRowParser(fileURL: url, sheetNumber: sheet).forEachEvent { event in
             try await self.consume(event)
         }
-        return totals
+        return accumulator.archive
     }
 
     private func consume(_ event: StreamingXLSXRowParser.Event) throws {
-        switch event {
-        case .header(let fields):
-            let headers = fields.map { ImportTextEncoding.normalizeHeaderField($0).lowercased() }
-            columns = names.compactMap { headers.firstIndex(of: $0.lowercased()) }
-            guard columns.count == names.count else {
-                throw ImportPipelineError.invalidSyncData("投放产品明细缺少日期、CMS2、CMS3 或广告指标。")
-            }
-        case .row(_, let fields):
-            guard columns.allSatisfy(fields.indices.contains) else { return }
-            let values = columns.map { fields[$0].trimmingCharacters(in: .whitespacesAndNewlines) }
-            let raw = values[0]
-            let label = ImportValueParsers.parseISODate(raw)
-                .flatMap { WeekCalendar.weekStartSunday(forDay: $0) }
-                .flatMap { WeekCalendar.plaWeekLabel(forWeekStartDay: $0) } ?? raw
-            let week = label.replacingOccurrences(of: "-W", with: "")
-            guard week.count == 6, Int(week) != nil,
-                  let cost = ImportValueParsers.parseDecimal(values[3]),
-                  let clicks = ImportValueParsers.parseDecimal(values[4]),
-                  let conversions = ImportValueParsers.parseDecimal(values[5]),
-                  let value = ImportValueParsers.parseDecimal(values[6]) else { return }
-            var keys = [[week, "Total", "Total"], [week, values[1], "Total"]]
-            if values[2] != "Total" { keys.append([week, values[1], values[2]]) }
-            for key in Set(keys) {
-                totals[key, default: CategoryAdTotals()].cost += cost
-                totals[key, default: CategoryAdTotals()].clicks += clicks
-                totals[key, default: CategoryAdTotals()].conversions += conversions
-                totals[key, default: CategoryAdTotals()].value += value
+        try accumulator.consume(event)
+    }
+
+    struct Accumulator {
+        private var totals: [[String]: CategoryAdTotals] = [:]
+        private var byCountry: [String: [[String]: CategoryAdTotals]] = [:]
+        private var countryColumn: Int?
+        private var columns: [Int] = []
+        private let names = ["日期", "CMS2", "CMS3", "Market Cost", "Clicks", "Conversions", "Conversion Value"]
+
+        var archive: WeeklyReportArchive<[[String]: CategoryAdTotals]> {
+            WeeklyReportArchive(all: totals, byCountry: byCountry)
+        }
+
+        mutating func consume(_ event: StreamingXLSXRowParser.Event) throws {
+            switch event {
+            case .header(let fields):
+                let headers = fields.map { ImportTextEncoding.normalizeHeaderField($0).lowercased() }
+                countryColumn = headers.firstIndex { $0 == "国家" || $0 == "country" }
+                columns = names.compactMap { headers.firstIndex(of: $0.lowercased()) }
+                guard columns.count == names.count else {
+                    throw ImportPipelineError.invalidSyncData("投放产品明细缺少日期、CMS2、CMS3 或广告指标。")
+                }
+            case .row(_, let fields):
+                guard columns.allSatisfy(fields.indices.contains) else { return }
+                let values = columns.map { fields[$0].trimmingCharacters(in: .whitespacesAndNewlines) }
+                let raw = values[0]
+                let label = ImportValueParsers.parseISODate(raw)
+                    .flatMap { WeekCalendar.weekStartSunday(forDay: $0) }
+                    .flatMap { WeekCalendar.plaWeekLabel(forWeekStartDay: $0) } ?? raw
+                let week = label.replacingOccurrences(of: "-W", with: "")
+                guard week.count == 6, Int(week) != nil,
+                      let cost = ImportValueParsers.parseDecimal(values[3]),
+                      let clicks = ImportValueParsers.parseDecimal(values[4]),
+                      let conversions = ImportValueParsers.parseDecimal(values[5]),
+                      let value = ImportValueParsers.parseDecimal(values[6]) else { return }
+                var keys = [[week, "Total", "Total"], [week, values[1], "Total"]]
+                if values[2] != "Total" { keys.append([week, values[1], values[2]]) }
+                let paths = Set(keys)
+                func add(to totals: inout [[String]: CategoryAdTotals]) {
+                    for key in paths {
+                        totals[key, default: CategoryAdTotals()].cost += cost
+                        totals[key, default: CategoryAdTotals()].clicks += clicks
+                        totals[key, default: CategoryAdTotals()].conversions += conversions
+                        totals[key, default: CategoryAdTotals()].value += value
+                    }
+                }
+                add(to: &totals)
+                if let column = countryColumn, fields.indices.contains(column),
+                   let code = weeklyCountryCode(fields[column]) {
+                    add(to: &byCountry[code, default: [:]])
+                }
             }
         }
     }
@@ -160,9 +210,9 @@ enum CategoryReportArchive {
         let data: Data
         switch report {
         case .channelAnalysis:
-            data = try JSONEncoder().encode(await CategoryReportReader().read(source))
+            data = try JSONEncoder().encode(await CategoryReportReader().readArchive(source))
         case .productDetail:
-            data = try JSONEncoder().encode(await CategoryAdReader().read(source, sheet: 1))
+            data = try JSONEncoder().encode(await CategoryAdReader().readArchive(source, sheet: 1))
         case .productSales:
             throw ImportPipelineError.invalidSyncData("此报表不属于定时周报。")
         }
@@ -170,24 +220,28 @@ enum CategoryReportArchive {
         try data.write(to: url(for: source), options: .atomic)
     }
 
-    fileprivate static func read<T: Decodable>(_ type: T.Type, for source: URL) throws -> T? {
+    static func read<T: Codable>(_ type: T.Type, for source: URL) throws -> T? {
+        try readArchive(type, for: source)?.all
+    }
+
+    static func readArchive<T: Codable>(_ type: T.Type, for source: URL) throws -> WeeklyReportArchive<T>? {
         let archive = url(for: source)
         guard FileManager.default.fileExists(atPath: archive.path) else { return nil }
-        return try JSONDecoder().decode(type, from: Data(contentsOf: archive))
+        return try JSONDecoder().decode(WeeklyReportArchive<T>.self, from: Data(contentsOf: archive))
     }
 }
 
-private struct CategoryReportSnapshot {
+struct CategoryReportSnapshot {
     let rowsByWeek: [String: [CategoryWeek]]
     let seriesByCategory: [[String]: [CategoryWeek]]
     let daysByWeek: [String: Double]
     let latestWeek: String
 
-    init(_ rows: [CategoryWeek] = []) {
+    init(_ rows: [CategoryWeek] = [], daysByWeek: [String: Double]? = nil) {
         rowsByWeek = Dictionary(grouping: rows, by: \.week)
         seriesByCategory = Dictionary(grouping: rows, by: { [$0.parent, $0.child] })
             .mapValues { $0.sorted { $0.week < $1.week } }
-        daysByWeek = rowsByWeek.compactMapValues { values in
+        self.daysByWeek = daysByWeek ?? rowsByWeek.compactMapValues { values in
             guard let total = values.first(where: { $0.parent == "Total" && $0.child == "Total" }),
                   let spend = total.spend, let dailySpend = total.dailySpend, dailySpend > 0 else { return nil }
             let days = (spend / dailySpend).rounded()
